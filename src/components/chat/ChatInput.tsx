@@ -3,6 +3,7 @@
 import { useRef } from "react";
 import { Send, ImagePlus, Mic, MicOff, Loader2 } from "lucide-react";
 import { X } from "lucide-react";
+import { fileToUploadDataUrl } from "@/lib/utils/image";
 
 interface ChatInputProps {
   value: string;
@@ -23,12 +24,10 @@ export default function ChatInput({
 }: ChatInputProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  function handleImageChange(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleImageChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file || !file.type.startsWith("image/")) return;
-    const reader = new FileReader();
-    reader.onload = () => onImageUpload(reader.result as string);
-    reader.readAsDataURL(file);
+    onImageUpload(await fileToUploadDataUrl(file));
   }
 
   function handleSubmit(e?: React.FormEvent) {

@@ -438,7 +438,7 @@ export default function AIAssistantPage({ user }: AIAssistantPageProps) {
     if (uploadedImage) {
       sendMessage({
         text: text || "What is this?",
-        files: [{ type: "file", mediaType: "image/png", url: uploadedImage }],
+        files: [{ type: "file", mediaType: uploadedImage.slice(5, uploadedImage.indexOf(";")), url: uploadedImage }],
       });
       setUploadedImage(null);
     } else {

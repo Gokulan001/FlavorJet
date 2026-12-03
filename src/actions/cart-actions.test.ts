@@ -108,6 +108,26 @@ describe("addToCart — happy paths", () => {
     expect(rows[0].quantity).toBe(4);
   });
 
+  it("caps a cart line at 99 for huge or repeated quantities", async () => {
+    const { categoryIds } = seedHomepageFixtures();
+    const { itemId } = seedMenuItemWithModifiers(categoryIds[0], "Pizza");
+    const userId = createUser("carol");
+    await signIn(userId);
+
+    await addToCart(itemId, 1_000_000);
+    await addToCart(itemId, 50);
+    await updateCartQuantity(
+      (getTestSqlite().prepare("SELECT id FROM cart_items WHERE user_id = ?").get(userId) as { id: number }).id,
+      5000,
+    );
+
+    const rows = getTestSqlite()
+      .prepare("SELECT * FROM cart_items WHERE user_id = ?")
+      .all(userId) as { quantity: number }[];
+    expect(rows).toHaveLength(1);
+    expect(rows[0].quantity).toBe(99);
+  });
+
   it("creates a separate cart row when modifiers differ", async () => {
     const { categoryIds } = seedHomepageFixtures();
     const { itemId, modifierIds } = seedMenuItemWithModifiers(categoryIds[0], "Pizza", [

@@ -1,42 +1,12 @@
 import { streamText, convertToModelMessages, stepCountIs, createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import type { UIMessage } from "ai";
-import { z } from "zod";
 import { getModel } from "@/lib/ai/providers";
-import { buildSystemPrompt, type Language, type WeatherData } from "@/lib/ai/system-prompt";
+import { buildSystemPrompt } from "@/lib/ai/system-prompt";
+import { LIMITS, parseChatRequest } from "@/lib/ai/request-schema";
 import { createRAGTools } from "@/lib/rag/tools";
 import { detectIntent, getToolsForIntent } from "@/lib/ai/intent-router";
 import { semanticCache, SemanticInputCache } from "@/lib/cache/semanticInputCache";
 import { rateLimit } from "@/lib/security/rateLimit";
-import type { CartContext, PendingQueue } from "@/components/chat/types";
-
-// ── Request Validation Schema ───────────────────────────────────────────────
-
-const ChatRequestSchema = z.object({
-  messages: z.array(z.object({
-    id: z.string(),
-    role: z.enum(["user", "assistant", "system"]),
-    parts: z.array(z.any()),
-  })).min(1, "At least one message required"),
-  language: z.string().optional(),
-  weather: z.object({
-    temp: z.number(),
-    feels_like: z.number().optional(),
-    description: z.string(),
-    humidity: z.number().optional(),
-    icon: z.string().optional(),
-  }).nullable().optional(),
-  cartContext: z.object({
-    items: z.array(z.object({
-      name: z.string(),
-      qty: z.number(),
-      price: z.string(),
-      slug: z.string().optional(),
-    })),
-    total: z.string(),
-  }).nullable().optional(),
-  pendingQueue: z.any().nullable().optional(),
-  isVoiceMode: z.boolean().optional(),
-});
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -243,26 +213,36 @@ const responseCache = new Map<string, ResponseCacheEntry>();
 
 export async function POST(req: Request) {
   try {
-    const raw = await req.json();
-
-    // Validate request shape — reject malformed payloads early
-    const parseResult = ChatRequestSchema.safeParse(raw);
-    if (!parseResult.success) {
-      console.warn("[Chat API] Invalid request:", parseResult.error.issues);
+    // Reject oversized bodies before parsing them
+    if (Number(req.headers.get("content-length") ?? 0) > LIMITS.maxBodyBytes) {
       return new Response(
-        JSON.stringify({ error: "Invalid request", details: parseResult.error.issues }),
+        JSON.stringify({ error: "Request too large" }),
+        { status: 413, headers: { "Content-Type": "application/json" } },
+      );
+    }
+
+    let raw: unknown;
+    try {
+      raw = await req.json();
+    } catch {
+      return new Response(
+        JSON.stringify({ error: "Invalid JSON" }),
         { status: 400, headers: { "Content-Type": "application/json" } },
       );
     }
 
-    const { messages, language, weather, cartContext, pendingQueue, isVoiceMode } = raw as {
-      messages: UIMessage[];
-      language?: Language;
-      weather?: WeatherData | null;
-      cartContext?: CartContext | null;
-      pendingQueue?: PendingQueue | null;
-      isVoiceMode?: boolean;
-    };
+    // Validate and clean everything the client sent. After this point only
+    // `parsed.data` is used, never the raw body.
+    const parsed = parseChatRequest(raw);
+    if (!parsed.success) {
+      console.warn("[Chat API] Invalid request:", parsed.issues);
+      return new Response(
+        JSON.stringify({ error: "Invalid request", issues: parsed.issues }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      );
+    }
+
+    const { messages, language, weather, cartContext, pendingQueue, isVoiceMode } = parsed.data;
 
     // ── Rate Limiting ─────────────────────────────────────────────────────────
     // 30 text requests / min / IP — 10 image requests / min / IP
@@ -303,33 +283,8 @@ export async function POST(req: Request) {
       return createUIMessageStreamResponse({ stream: rejectionStream });
     }
 
-    // ── Image Safety Pre-check ─────────────────────────────────────────────────
-    // Gemini safety settings block NSFW content at model level.
-    // Additional guard: reject non-base64 / suspicious file payloads early.
-    if (hasImage) {
-      const imgPart = lastUserMsg?.parts.find((p) => p.type === "file") as
-        | { type: "file"; mediaType: string; url: string }
-        | undefined;
-
-      if (imgPart) {
-        // Only accept image/* MIME types
-        if (!imgPart.mediaType?.startsWith("image/")) {
-          console.warn(`[Chat API] Non-image file rejected: ${imgPart.mediaType}`);
-          return new Response(
-            JSON.stringify({ error: "Only image files are supported." }),
-            { status: 400, headers: { "Content-Type": "application/json" } }
-          );
-        }
-        // Sanity check on URL — must be data URL (base64) or https URL
-        if (!imgPart.url?.startsWith("data:") && !imgPart.url?.startsWith("https://")) {
-          console.warn(`[Chat API] Suspicious image URL scheme rejected`);
-          return new Response(
-            JSON.stringify({ error: "Invalid image format." }),
-            { status: 400, headers: { "Content-Type": "application/json" } }
-          );
-        }
-      }
-    }
+    // Image type, size and format are checked by the request schema.
+    // Gemini safety settings also block NSFW content at the model level.
 
     // Detect intent from last user message (lastUserMsg, lastText, hasImage already declared above)
     const intent = detectIntent(lastText, hasImage);

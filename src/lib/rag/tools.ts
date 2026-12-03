@@ -83,10 +83,10 @@ export function createRAGTools() {
     search_menu: tool({
       description: "Search menu by natural language query with optional dietary filters.",
       inputSchema: z.object({
-        query: z.string().describe("Food search query"),
-        limit: z.number().optional().default(4),
-        max_price: z.number().optional(),
-        min_price: z.number().optional(),
+        query: z.string().min(1).max(200).describe("Food search query"),
+        limit: z.number().int().min(1).max(10).optional().default(4),
+        max_price: z.number().min(0).max(1000).optional(),
+        min_price: z.number().min(0).max(1000).optional(),
         vegan: z.boolean().optional().describe("Only vegan items"),
         vegetarian: z.boolean().optional().describe("Only vegetarian items"),
         glutenFree: z.boolean().optional().describe("Only gluten-free items"),
@@ -122,7 +122,7 @@ export function createRAGTools() {
     get_items_by_name: tool({
       description: "Find menu items by exact or partial name.",
       inputSchema: z.object({
-        name: z.string().describe("Item name or partial name"),
+        name: z.string().min(1).max(100).describe("Item name or partial name"),
       }),
       execute: async ({ name }) => {
         console.log(`[get_items_by_name] "${name}"`);
@@ -137,7 +137,7 @@ export function createRAGTools() {
     get_category_items: tool({
       description: "List all items in a menu category. Use exact slugs: burgers, pizza, pasta-and-noodles, salads, soups, appetizers, desserts, seafood, steaks-and-grills.",
       inputSchema: z.object({
-        categorySlug: z.string().describe("Exact category slug: burgers | pizza | pasta-and-noodles | salads | soups | appetizers | desserts | seafood | steaks-and-grills"),
+        categorySlug: z.string().max(60).describe("Exact category slug: burgers | pizza | pasta-and-noodles | salads | soups | appetizers | desserts | seafood | steaks-and-grills"),
       }),
       execute: async ({ categorySlug }) => {
         // Normalize slug — Gemini sometimes uses singular/wrong forms
@@ -181,7 +181,7 @@ export function createRAGTools() {
     get_popular_items: tool({
       description: "Get top-rated popular menu items.",
       inputSchema: z.object({
-        limit: z.number().optional().default(6),
+        limit: z.number().int().min(1).max(10).optional().default(6),
       }),
       execute: async ({ limit }) => {
         console.log(`[get_popular_items] limit:${limit}`);
@@ -195,7 +195,7 @@ export function createRAGTools() {
     get_modifiers: tool({
       description: "Get customization options for an item.",
       inputSchema: z.object({
-        itemSlug: z.string(),
+        itemSlug: z.string().min(1).max(100),
       }),
       execute: async ({ itemSlug }) => {
         console.log(`[get_modifiers] "${itemSlug}"`);
@@ -244,13 +244,16 @@ export function createRAGTools() {
     add_to_cart: tool({
       description: "Add items to cart by slug and quantity.",
       inputSchema: z.object({
-        items: z.array(
-          z.object({
-            slug: z.string(),
-            quantity: z.number().min(1).default(1),
-            modifierIds: z.array(z.number()).optional(),
-          })
-        ),
+        items: z
+          .array(
+            z.object({
+              slug: z.string().min(1).max(100),
+              quantity: z.number().int().min(1).max(20).default(1),
+              modifierIds: z.array(z.number().int().positive()).max(20).optional(),
+            })
+          )
+          .min(1)
+          .max(10),
       }),
       execute: async ({ items }) => {
         console.log(`[add_to_cart] ${items.map((i) => i.slug).join(", ")}`);
@@ -310,7 +313,7 @@ export function createRAGTools() {
     get_restaurant_info: tool({
       description: "Get restaurant hours, location, delivery, or promotions.",
       inputSchema: z.object({
-        topic: z.string().describe("hours, location, delivery, contact, promotions"),
+        topic: z.string().min(1).max(60).describe("hours, location, delivery, contact, promotions"),
       }),
       execute: async ({ topic }) => {
         console.log(`[get_restaurant_info] "${topic}"`);
@@ -330,7 +333,7 @@ export function createRAGTools() {
     get_dietary_guide: tool({
       description: "Get dietary recommendations for specific diets.",
       inputSchema: z.object({
-        diet: z.string().describe("keto, vegan, vegetarian, gluten-free, dairy-free"),
+        diet: z.string().min(1).max(40).describe("keto, vegan, vegetarian, gluten-free, dairy-free"),
       }),
       execute: async ({ diet }) => {
         console.log(`[get_dietary_guide] "${diet}"`);
@@ -344,7 +347,7 @@ export function createRAGTools() {
     get_order_history: tool({
       description: "Get user's past orders for reorder.",
       inputSchema: z.object({
-        limit: z.number().optional().default(5),
+        limit: z.number().int().min(1).max(10).optional().default(5),
       }),
       execute: async ({ limit }) => {
         console.log(`[get_order_history] limit:${limit}`);
@@ -375,7 +378,7 @@ export function createRAGTools() {
     remove_from_cart: tool({
       description: "Remove an item from the cart by its slug.",
       inputSchema: z.object({
-        slug: z.string(),
+        slug: z.string().min(1).max(100),
       }),
       execute: async ({ slug }) => {
         console.log(`[remove_from_cart] "${slug}"`);

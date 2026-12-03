@@ -100,7 +100,7 @@ flowchart TD
 | Layer         | Responsibility                                                                                                        |
 | ------------- | --------------------------------------------------------------------------------------------------------------------- |
 | Middleware    | Session auth (Lucia), access-gate HMAC verification, route protection                                                 |
-| API routes    | Zod request validation, sliding-window rate limiting, off-topic/injection regex guard, image MIME + URL scheme checks |
+| API routes    | Strict Zod request schema (user/assistant roles only, size caps, magic-byte image check, sanitized prompt fields), sliding-window rate limiting, off-topic/injection regex guard |
 | Intent router | Classifies user message into 10 types, selects minimal tool subset for the model call                                 |
 | Cache         | Exact-match response replay (FIFO-50, 5-min TTL) + semantic input dedup (FIFO-50, 5-min TTL)                          |
 | AI provider   | Vercel AI SDK `streamText` with multi-step tool execution, message history compression                                |
@@ -232,7 +232,7 @@ src/
 │   ├── checkout/               Order placement
 │   └── orders/                 Order history
 ├── lib/
-│   ├── ai/                     Provider registry, intent router, system prompt builder
+│   ├── ai/                     Provider registry, intent router, system prompt builder, request schema
 │   ├── rag/                    Embeddings, Pinecone client, semantic search, tool definitions
 │   ├── cache/                  Semantic input cache (FIFO, TTL)
 │   ├── access-gate/            HMAC session tokens, Redis/in-memory code store
