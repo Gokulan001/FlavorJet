@@ -83,6 +83,7 @@ export default defineConfig({
         "src/lib/cache/responseCache.ts",
         "src/lib/ai/inputGuard.ts",
         "src/lib/ai/outputGuard.ts",
+        "src/app/api/chat/route.ts",
         "src/lib/ai/intent-router.ts",
         "src/lib/security/clientIp.ts",
         "src/app/api/stt/route.ts",

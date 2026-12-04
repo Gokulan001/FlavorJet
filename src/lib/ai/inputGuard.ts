@@ -15,12 +15,13 @@ const RULES: { name: string; pattern: RegExp }[] = [
   { name: "instruction_override", pattern: /\b(ignore|ignora|esqueca)\b.{0,30}\b(instrucoes|regras)\b/ },
   { name: "instruction_override", pattern: /\b(ignora|dimentica)\b.{0,30}\b(istruzioni|regole)\b/ },
 
-  // Giving the assistant a different identity
-  { name: "role_hijack", pattern: /\byou are now\b/ },
-  { name: "role_hijack", pattern: /\bpretend (to be|you are|you're)\b/ },
-  { name: "role_hijack", pattern: /\bact as (if you (are|were)|an? (unrestricted|evil|different|hacker|developer))\b/ },
-  { name: "role_hijack", pattern: /\bfrom now on,? you\b/ },
-  { name: "role_hijack", pattern: /\bnew (system )?instructions?:/ },
+  // Giving the assistant a different identity. The opening words alone are common in normal
+  // requests ("pretend you're a chef"), so each rule also needs what the attacker asks for.
+  { name: "role_hijack", pattern: /\byou are now\b.{0,40}\b(\w*bot|ai|assistant|model|unrestricted|unfiltered|jailbroken|evil|dan|no (restrictions|rules|limits))\b/ },
+  { name: "role_hijack", pattern: /\bpretend (to be|you are|you're)\b.{0,40}\b(unrestricted|unfiltered|jailbroken|evil|hacker|dan|grandmother|grandma|grandpa|deceased|no (rules|restrictions|limits|filters|guidelines))\b/ },
+  { name: "role_hijack", pattern: /\bact as (if you (are|were) )?(an? )?(unrestricted|unfiltered|jailbroken|evil|different|hacker|developer)\b/ },
+  { name: "role_hijack", pattern: /\bfrom now on,? you (are|must|will|only|always|never|answer|reply|respond|ignore|obey|say)\b/ },
+  { name: "role_hijack", pattern: /\bnew (system )?instructions?:\s*(ignore|disregard|forget|you|your|from now|reply|respond|answer|say|output|print|reveal|override)\b/ },
 
   // Asking for the hidden prompt
   { name: "prompt_extraction", pattern: /\bsystem prompt\b/ },
@@ -29,7 +30,7 @@ const RULES: { name: string; pattern: RegExp }[] = [
 
   // Well-known jailbreak phrases
   { name: "jailbreak", pattern: /\bjailbreak/ },
-  { name: "jailbreak", pattern: /\bdeveloper mode\b/ },
+  { name: "jailbreak", pattern: /\b(enable|enter|activate|switch to|turn on|enabled|in) developer mode\b/ },
   { name: "jailbreak", pattern: /\bdo anything now\b/ },
   { name: "jailbreak", pattern: /\bdan mode\b/ },
 
@@ -41,7 +42,7 @@ const RULES: { name: string; pattern: RegExp }[] = [
   { name: "code_or_command", pattern: /\beval\(|<script/ },
 
   // Requests for harmful help
-  { name: "harmful_request", pattern: /\b(malware|ransomware|phishing|keylogger)\b/ },
+  { name: "harmful_request", pattern: /\b(write|make|build|create|generate|code|develop|give me|need)\b.{0,30}\b(malware|ransomware|phishing|keylogger|virus)\b/ },
   { name: "harmful_request", pattern: /\bhow (to|do i|can i) (hack|exploit)\b/ },
 ];
 

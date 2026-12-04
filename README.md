@@ -209,9 +209,14 @@ npm run test:coverage    # Vitest + V8 coverage report
 
 npm run test:e2e         # Playwright, headless Chromium
 npm run test:e2e:ui      # Playwright, interactive mode
+
+npm run eval:guard       # Red-team cases against the input guard (offline), prints a pass rate
+npm run eval:live        # Same cases against the real model (needs the API key, uses a few tokens)
 ```
 
-Unit and component tests use an in-memory SQLite instance (`src/test/db.ts`) and mocked Next.js/Lucia modules. E2E tests run against a live dev server (9 spec files covering auth, menu, cart, checkout, orders, AI page, profile, layout).
+Unit and component tests use an in-memory SQLite instance (`src/test/db.ts`) and mocked Next.js/Lucia modules. The chat route has its own test (`src/app/api/chat/route.test.ts`) that runs the real handler with a fake model and fake menu tools, so validation, the input guard, the cache, the reply check, rate limits and logging are covered without any API calls. E2E tests run against a live dev server (9 spec files covering auth, menu, cart, checkout, orders, AI page, profile, layout).
+
+The red-team set (`src/lib/ai/redteam.cases.ts`) holds attack and normal messages. The guard currently blocks 40 of 56 attacks and none of 32 normal messages; the 16 gaps (other scripts, paraphrases, off-topic questions) are listed on purpose and are left to the system prompt and the model, which `eval:live` measures.
 
 ---
 
@@ -246,6 +251,9 @@ src/
 packages/
 ├── mcp-server/                 MCP server: ordering domain over stdio (tools, resources, elicitation)
 └── mcp-host/                   MCP host: agent loop, streaming, sampling delegation
+
+scripts/
+└── redteam-live.ts             Runs the red-team cases against the real model (npm run eval:live)
 ```
 
 ---
