@@ -21,6 +21,9 @@ const REORDER_RE = /\b(reorder|my usual|last order|same as before|order again|pr
 // Cart modification verbs — distinct enough to route safely
 const CART_RE = /\b(remove|delete|clear)\b.{0,30}\b(cart|basket|order)\b|\b(my cart|view cart|show cart|cart items|what('?s| is) in my cart)\b/i;
 
+// "add X to my cart" is an ordering request, even though it mentions the cart
+const ADD_TO_CART_RE = /\b(add|put)\b.{0,60}\b(to|in|into)\b.{0,15}\b(cart|basket)\b/i;
+
 // Restaurant operational info — very distinct keywords
 const INFO_RE = /\b(hours?|open(ing)?|clos(e[ds]?|ing)|location|deliver[ys]?|phone|contact|address|where are you|when .{0,10}open)\b/i;
 
@@ -49,6 +52,7 @@ export function detectIntent(message: string, hasImage?: boolean): IntentType {
 
   // Reliable domain-specific intents
   if (REORDER_RE.test(trimmed)) return "reorder";
+  if (ADD_TO_CART_RE.test(trimmed)) return "direct_order";
   if (CART_RE.test(trimmed)) return "cart_action";
   if (INFO_RE.test(trimmed)) return "info";
 
@@ -81,8 +85,9 @@ const TOOL_MAP: Record<IntentType, string[]> = {
   // Dietary — user has a diet constraint
   dietary_search: ["get_dietary_guide", "search_menu", "add_to_cart"],
 
-  // Direct order: exact name lookup OR category browse (for combos like "1 tiramisu and a salad") + modifiers + add
-  direct_order: ["get_items_by_name", "search_menu", "get_category_items", "get_modifiers", "add_to_cart"],
+  // Direct order: exact name lookup OR category browse (for combos like "1 tiramisu and a salad") + modifiers + add.
+  // remove_from_cart covers messages like "add a pizza and remove the burger".
+  direct_order: ["get_items_by_name", "search_menu", "get_category_items", "get_modifiers", "add_to_cart", "remove_from_cart"],
 
   // Cart remove
   cart_action: ["remove_from_cart"],

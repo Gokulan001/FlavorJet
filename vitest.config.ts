@@ -81,6 +81,8 @@ export default defineConfig({
         "src/lib/utils/withRetry.ts",
         "src/lib/utils/image.ts",
         "src/lib/cache/responseCache.ts",
+        "src/lib/ai/inputGuard.ts",
+        "src/lib/ai/intent-router.ts",
         "src/lib/security/clientIp.ts",
         "src/app/api/stt/route.ts",
         "src/app/api/tts/route.ts",
