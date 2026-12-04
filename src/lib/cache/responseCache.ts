@@ -91,11 +91,12 @@ export function getCachedResponse(key: string): Response | null {
 export async function storeResponse(
   key: string,
   body: ReadableStream<Uint8Array>,
-  usedCartTool: () => boolean,
+  // Checked after the stream has finished, so it can look at how the request went
+  shouldSkip: () => boolean,
 ): Promise<void> {
   try {
     const stream = await new Response(body).text();
-    if (usedCartTool()) return;
+    if (shouldSkip()) return;
 
     const events = toCacheableEvents(stream);
     if (!events) return;

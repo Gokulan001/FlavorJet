@@ -5,6 +5,7 @@ import { buildSystemPrompt, getWeatherKey } from "@/lib/ai/system-prompt";
 import { LIMITS, parseChatRequest } from "@/lib/ai/request-schema";
 import { checkInput, removeFlaggedHistory, REFUSAL_TEXT } from "@/lib/ai/inputGuard";
 import { logChatEvent } from "@/lib/ai/audit";
+import { buildGroundingText, reviewReply, type ReplyReview } from "@/lib/ai/outputGuard";
 import { createRAGTools } from "@/lib/rag/tools";
 import { detectIntent, getToolsForIntent } from "@/lib/ai/intent-router";
 import { buildCacheKey, getCachedResponse, isCacheable, isCartWriteTool, storeResponse } from "@/lib/cache/responseCache";
@@ -333,6 +334,7 @@ export async function POST(req: Request) {
 
     let inputTokens = 0, outputTokens = 0, toolCallCount = 0;
     let usedCartTool = false;
+    let review: ReplyReview = { flags: [] };
 
     const result = streamText({
       model: getModel(),
@@ -367,7 +369,23 @@ export async function POST(req: Request) {
       execute: async ({ writer }) => {
         writer.merge(result.toUIMessageStream());
         await result.usage;
-        logChatEvent({ requestId, outcome: "ok", ip: clientIp, intent, durationMs: elapsed(), inputTokens, outputTokens, toolCalls: toolCallCount });
+
+        // Check the finished reply. It has already streamed, so a problem can be logged,
+        // and a false cart claim gets a short correction added at the end.
+        const steps = await result.steps;
+        const toolResults = steps.flatMap((step) => step.toolResults.map((r) => ({ toolName: r.toolName, output: r.output })));
+        review = reviewReply({
+          text: steps.map((step) => step.text).join(" "),
+          toolResults,
+          groundingText: buildGroundingText({ messages, toolResults, cart: cartContext }),
+        });
+        if (review.note) {
+          writer.write({ type: "text-start", id: "reply-note" });
+          writer.write({ type: "text-delta", id: "reply-note", delta: review.note });
+          writer.write({ type: "text-end", id: "reply-note" });
+        }
+
+        logChatEvent({ requestId, outcome: "ok", ip: clientIp, intent, durationMs: elapsed(), inputTokens, outputTokens, toolCalls: toolCallCount, flags: review.flags.length ? review.flags : undefined });
         console.log(`[Tokens] ACTUAL → input:${inputTokens} output:${outputTokens} total:${inputTokens + outputTokens} | est.input was:~${sysPTokens + msgTokens + toolSchemaTokens} | toolCalls:${toolCallCount}`);
         console.log(`[UIBadge] will show → input:${inputTokens} output:${outputTokens} total:${inputTokens + outputTokens}`);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -392,7 +410,7 @@ export async function POST(req: Request) {
     // The user gets one copy of the stream right away. The other copy is read in the
     // background and stored for the next person who asks the same question.
     const [forClient, forCapture] = streamResponse.body.tee();
-    void storeResponse(cacheKey, forCapture, () => usedCartTool);
+    void storeResponse(cacheKey, forCapture, () => usedCartTool || review.flags.length > 0);
 
     return new Response(forClient, {
       status: streamResponse.status,
