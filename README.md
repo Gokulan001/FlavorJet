@@ -58,7 +58,7 @@ See [Local Setup](#local-setup) for full environment variable reference and data
 
 - **Interview access gate** — A signed, time-boxed cookie system (HMAC-SHA256, timing-safe comparison) backed by Upstash Redis stores a rotating access code and issues expiring tokens. The Next.js middleware verifies this token before proxying requests to the token-costing routes (`/api/chat`, `/api/stt`, `/api/tts`). This protects the live deployed demo from unbounded API spend while remaining transparent to interviewers given a code.
 
-- **MCP packages** — A standalone MCP server (`@flavorjet/mcp-server`) exposes the ordering domain (auth, menu browse, cart, orders) over stdio with tools, resources, and elicitation support. A separate MCP host (`@flavorjet/mcp-host`) implements a multi-server agent loop with streaming, elicitation handling, and sampling delegation to Claude — both built on `@modelcontextprotocol/sdk` 1.20.
+- **MCP packages** — A standalone MCP server (`@flavorjet/mcp-server`) exposes the ordering domain (auth, menu browse, cart, orders) over stdio with tools, resources, and elicitation support. A separate MCP host (`@flavorjet/mcp-host`) implements a multi-server agent loop with streaming, elicitation handling, and sampling delegation to Claude. The host caps the loop at 10 steps, asks the user before placing an order, removing cart items or writing files, and lets the user decline or cancel a form. Both are built on `@modelcontextprotocol/sdk`.
 
 ---
 

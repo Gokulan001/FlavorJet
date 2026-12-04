@@ -16,7 +16,7 @@ read from cookies.
 - `login`, `whoami`, `logout` — session auth (full lifecycle; `logout` clears the in-memory session **and** deletes the DB session row)
 - `add_to_cart` (accepts `modifierIds`), `view_cart`, `update_cart_quantity`, `remove_from_cart` — cart (requires login)
 - `update_cart_modifiers` — edit an in-cart item's customization **in place** (by `cartItemId` from `view_cart`); pass the full new modifier id set. Requires login
-- `place_order` — checkout with **elicitation** when the client supports forms; **gracefully falls back** to accepting `street/city/zip/phone/tip` as arguments on clients that don't (e.g. Claude Desktop)
+- `place_order` — checkout with **elicitation** when the client supports forms; **gracefully falls back** to accepting `street/city/zip/phone/tip` as arguments on clients that don't (e.g. Claude Desktop). Arguments are length-limited and the tip is capped at $100.
 - `get_order_history` — past orders (requires login)
 
 **Resources**
