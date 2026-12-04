@@ -70,4 +70,40 @@ describe("rateLimit", () => {
     vi.advanceTimersByTime(30_001);
     expect(rateLimit(key, { limit: 3, windowMs: 60_000 }).allowed).toBe(true);
   });
+
+  it("drops keys that have been idle for longer than their window", async () => {
+    vi.resetModules();
+    const fresh = await import("./rateLimit");
+
+    fresh.rateLimit("idle", { limit: 3, windowMs: 60_000 });
+    fresh.rateLimit("recent", { limit: 3, windowMs: 60_000 });
+    expect(fresh.trackedKeyCount()).toBe(2);
+
+    vi.advanceTimersByTime(120_000);
+    fresh.rateLimit("recent", { limit: 3, windowMs: 60_000 });
+
+    // "idle" was swept; "recent" was re-added by the call above
+    expect(fresh.trackedKeyCount()).toBe(1);
+    expect(fresh.rateLimit("idle", { limit: 1, windowMs: 60_000 }).allowed).toBe(true);
+  });
+
+  it("keeps recently used keys when sweeping", () => {
+    const active = uniqueKey();
+    for (let i = 0; i < 2; i++) rateLimit(active, { limit: 2, windowMs: 600_000 });
+
+    vi.advanceTimersByTime(120_000);
+    rateLimit(uniqueKey(), { limit: 2, windowMs: 60_000 });
+
+    expect(rateLimit(active, { limit: 2, windowMs: 600_000 }).allowed).toBe(false);
+  });
+
+  it("never tracks more than MAX_TRACKED_KEYS keys", async () => {
+    vi.resetModules();
+    const fresh = await import("./rateLimit");
+
+    for (let i = 0; i < fresh.MAX_TRACKED_KEYS + 50; i++) {
+      fresh.rateLimit(`flood:${i}`, { limit: 1, windowMs: 60_000 });
+    }
+    expect(fresh.trackedKeyCount()).toBe(fresh.MAX_TRACKED_KEYS);
+  });
 });

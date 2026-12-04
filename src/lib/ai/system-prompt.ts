@@ -36,19 +36,38 @@ function serializePending(pending: PendingQueue | null | undefined): string | nu
   return JSON.stringify(pending.items.map(i => ({ name: i.rawName, qty: i.qty, status: i.status })));
 }
 
+const RAIN_RE = /rain|drizzle|thunder|storm/i;
+
+type WeatherBand = "hot" | "warm" | "mild" | "chilly" | "cold";
+
+function getWeatherBand(temp: number): WeatherBand {
+  if (temp > 85) return "hot";
+  if (temp > 75) return "warm";
+  if (temp < 40) return "cold";
+  if (temp < 55) return "chilly";
+  return "mild";
+}
+
+// Requests with the same key get the same weather advice in the prompt.
+// Used as part of the response cache key.
+export function getWeatherKey(weather: WeatherData | null | undefined): string {
+  if (!weather) return "none";
+  return getWeatherBand(weather.temp) + (RAIN_RE.test(weather.description) ? "-rain" : "");
+}
+
 function buildWeatherBlock(weather: WeatherData): string {
   let suggestion = "";
-  if (weather.temp > 85) {
+  const band = getWeatherBand(weather.temp);
+  if (band === "hot") {
     suggestion = "STRONGLY prefer cold drinks, salads, ice cream, smoothies, light/refreshing items. Avoid heavy/hot dishes unless asked.";
-  } else if (weather.temp > 75) {
+  } else if (band === "warm") {
     suggestion = "Prefer lighter meals, cold beverages, salads, wraps. Mention the warm weather as a reason.";
-  } else if (weather.temp < 40) {
+  } else if (band === "cold") {
     suggestion = "STRONGLY prefer hot soups, stews, warm drinks, comfort food, hearty dishes. Mention the cold weather.";
-  } else if (weather.temp < 55) {
+  } else if (band === "chilly") {
     suggestion = "Prefer warm/comfort food, soups, hot drinks. Mention the chilly weather as a reason.";
   }
-  const rainRe = /rain|drizzle|thunder|storm/i;
-  if (rainRe.test(weather.description)) {
+  if (RAIN_RE.test(weather.description)) {
     suggestion += " It's rainy — emphasize cozy comfort food and hot beverages.";
   }
   return `Weather: ${weather.temp}°F, feels like ${weather.feels_like}°F, ${weather.description}.${suggestion ? " " + suggestion : ""}`;

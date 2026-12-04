@@ -9,6 +9,7 @@ import { db } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { getClientIp } from "@/lib/security/clientIp";
 
 export type AuthFormState = {
   errors?: Record<string, string>;
@@ -17,7 +18,7 @@ export type AuthFormState = {
 export async function signup(prevState: AuthFormState, formData: FormData): Promise<AuthFormState & { redirectTo?: string }> {
   // Rate limit: 3 signups per minute per IP
   const headersList = await headers();
-  const ip = headersList.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = getClientIp(headersList);
   const { allowed } = rateLimit(`signup:${ip}`, { limit: 3, windowMs: 60_000 });
   if (!allowed) {
     return { errors: { email: "Too many signup attempts. Please wait a minute." } };
@@ -70,7 +71,7 @@ export async function signup(prevState: AuthFormState, formData: FormData): Prom
 export async function login(prevState: AuthFormState, formData: FormData): Promise<AuthFormState> {
   // Rate limit: 5 attempts per minute per IP
   const headersList = await headers();
-  const ip = headersList.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = getClientIp(headersList);
   const { allowed } = rateLimit(`login:${ip}`, { limit: 5, windowMs: 60_000 });
   if (!allowed) {
     return { errors: { credentials: "Too many login attempts. Please wait a minute." } };

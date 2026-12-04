@@ -1,6 +1,6 @@
 # FlavorJet
 
-A full-stack food ordering system with a conversational AI assistant that handles menu discovery, dietary filtering, cart management, and order placement through natural language — text, voice, or image input. The engineering emphasis is on production-grade AI infrastructure: a multi-provider model abstraction, RAG-powered semantic menu retrieval via Pinecone, intent-based tool routing that minimizes per-request token spend, two-tier response caching, and a cost-protection gate for the live demo — not a thin wrapper around a single LLM call.
+A full-stack food ordering system with a conversational AI assistant that handles menu discovery, dietary filtering, cart management, and order placement through natural language (text, voice, or image input). The engineering emphasis is on production-grade AI infrastructure: a multi-provider model abstraction, RAG-powered semantic menu retrieval via Pinecone, intent-based tool routing that minimizes per-request token spend, response caching, and a cost-protection gate for the live demo, not a thin wrapper around a single LLM call.
 
 <!-- > **Live demo:** [flavorjet.vercel.app](https://flavorjet.vercel.app) — request an access code at gokulan90800@gmail.com to unlock the AI features. -->
 
@@ -52,9 +52,9 @@ See [Local Setup](#local-setup) for full environment variable reference and data
 
 - **RAG pipeline (Pinecone + Supabase enrichment)** — User queries are embedded with `gemini-embedding-001` (768-dimensional), matched against a Pinecone vector index of menu items, then enriched with live price/availability data from Supabase. Both the embedding layer and the Pinecone query layer maintain independent in-memory caches with TTL eviction to avoid redundant external calls on repeated queries.
 
-- **Two-tier response caching** — An exact-match response cache replays full streamed byte sequences for identical stateless queries (zero model invocations on hit). A semantic input cache deduplicates at the normalized-query level. Both are TTL-gated and scoped exclusively to stateless intents (browse, search, info) — cart, reorder, and image intents are never cached.
+- **Response caching:** The first message of a text chat is cached by intent, language and weather band, and replayed as the full stream, so a repeat question costs zero model calls. Only menu-only intents (browse, search, info) are cached. Voice, image and mid-conversation messages, failed streams and replies that touched the cart are never cached, and a replay never re-reports token usage.
 
-- **Voice pipeline (ElevenLabs, server-proxied)** — STT (Scribe v1) and TTS (Turbo v2.5) proxied through Next.js API routes so the ElevenLabs API key never reaches the client. The system prompt adapts for voice mode (capped response length, no markdown formatting).
+- **Voice pipeline (ElevenLabs, server-proxied):** STT (Scribe v1) and TTS (Turbo v2.5) proxied through Next.js API routes so the ElevenLabs API key never reaches the client. Both routes are rate limited per client and check upload size, file type and language before calling ElevenLabs. The system prompt adapts for voice mode (capped response length, no markdown formatting).
 
 - **Interview access gate** — A signed, time-boxed cookie system (HMAC-SHA256, timing-safe comparison) backed by Upstash Redis stores a rotating access code and issues expiring tokens. The Next.js middleware verifies this token before proxying requests to the token-costing routes (`/api/chat`, `/api/stt`, `/api/tts`). This protects the live deployed demo from unbounded API spend while remaining transparent to interviewers given a code.
 
@@ -79,9 +79,7 @@ flowchart TD
     Guard --> IR[Intent Router]
     IR --> RC{Response Cache}
     RC -->|HIT| Replay[Stream Replay]
-    RC -->|MISS| SC{Semantic Cache}
-    SC -->|HIT| Replay
-    SC -->|MISS| LLM[AI Provider]
+    RC -->|MISS| LLM[AI Provider]
 
     LLM --> Tools[Intent-Scoped RAG Tools]
     Tools --> Embed[Gemini Embeddings]
@@ -100,13 +98,13 @@ flowchart TD
 | Layer         | Responsibility                                                                                                        |
 | ------------- | --------------------------------------------------------------------------------------------------------------------- |
 | Middleware    | Session auth (Lucia), access-gate HMAC verification, route protection                                                 |
-| API routes    | Strict Zod request schema (user/assistant roles only, size caps, magic-byte image check, sanitized prompt fields), sliding-window rate limiting, off-topic/injection regex guard |
+| API routes    | Strict Zod request schema (user/assistant roles only, size caps, magic-byte image check, sanitized prompt fields), per-IP sliding-window rate limits (chat, STT, TTS, access gate), off-topic/injection regex guard |
 | Intent router | Classifies user message into 10 types, selects minimal tool subset for the model call                                 |
-| Cache         | Exact-match response replay (FIFO-50, 5-min TTL) + semantic input dedup (FIFO-50, 5-min TTL)                          |
+| Cache         | Exact-match response replay for first messages (FIFO-50, 5-min TTL), keyed by intent, language and weather band       |
 | AI provider   | Vercel AI SDK `streamText` with multi-step tool execution, message history compression                                |
 | RAG           | Embed → Pinecone vector search → Supabase enrichment, with category detection and price filtering                     |
 | Data          | SQLite (Drizzle ORM) for users, sessions, cart, orders; Supabase for menu catalog and restaurant metadata             |
-| Voice         | Server-proxied ElevenLabs STT/TTS with timeout + error mapping                                                        |
+| Voice         | Server-proxied ElevenLabs STT/TTS with rate limits, size/type/language checks, timeout and error mapping              |
 
 ---
 
@@ -197,7 +195,7 @@ How it works:
 
 **SQLite + Supabase split** — User data (accounts, sessions, cart, orders) lives in SQLite via Drizzle ORM for zero-latency local reads and simple single-file deployment. The menu catalog and restaurant metadata live in Supabase because that data is shared, rarely changes, and benefits from Supabase's row-level security and CDN-edge caching. This avoids coupling the auth/order write path to a network round-trip while keeping the read-heavy menu data in a managed service.
 
-**In-memory caches instead of Redis for AI responses** — The response cache and semantic input cache use in-memory Maps (FIFO eviction, TTL expiry) rather than an external cache. For a single-instance deployment this is simpler and faster; the trade-off is that cache state is lost on redeploy and doesn't share across instances. Acceptable here because the caches are short-lived (5-minute TTL) and the cost of a cache miss is one additional model call, not data loss.
+**In-memory caches and rate limits instead of Redis:** The response cache and the rate limiter keep their state in memory (FIFO eviction, TTL expiry, idle keys swept) rather than in an external store. For a single-instance deployment this is simpler and faster; the trade-off is that state is lost on redeploy and isn't shared across instances, so limits apply per instance. Acceptable here because cache entries are short-lived (5-minute TTL) and a cache miss costs one extra model call, not data loss.
 
 ---
 
@@ -234,9 +232,9 @@ src/
 ├── lib/
 │   ├── ai/                     Provider registry, intent router, system prompt builder, request schema
 │   ├── rag/                    Embeddings, Pinecone client, semantic search, tool definitions
-│   ├── cache/                  Semantic input cache (FIFO, TTL)
+│   ├── cache/                  Response cache (FIFO, TTL)
 │   ├── access-gate/            HMAC session tokens, Redis/in-memory code store
-│   ├── security/               Sliding-window rate limiter, XSS sanitization
+│   ├── security/               Sliding-window rate limiter, client IP helper, XSS sanitization
 │   ├── supabase/               Client + typed query modules (menu, restaurant)
 │   └── i18n/                   Voice-mode localization strings
 ├── components/chat/            AI chat UI (30+ components)
