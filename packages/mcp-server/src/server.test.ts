@@ -78,3 +78,43 @@ describe("flavorjet mcp server", () => {
     expect(prompts).toContain("meal_planner");
   });
 });
+
+describe("place_order checks", () => {
+  const deliveryArgs = { street: "1 Test St", city: "Testville", zip: "00001", phone: "5550000000" };
+
+  it("refuses details that are too long and a tip above the limit", async () => {
+    const longStreet = await client.callTool({ name: "place_order", arguments: { ...deliveryArgs, street: "x".repeat(300) } });
+    const bigTip = await client.callTool({ name: "place_order", arguments: { ...deliveryArgs, tip: 1_000_000 } });
+    expect(longStreet.isError).toBe(true);
+    expect(bigTip.isError).toBe(true);
+  });
+
+  it("does not place an order from a form that is missing the phone number, or that was declined", async () => {
+    let answer: { action: "accept" | "decline" | "cancel"; content?: Record<string, string | number> } = {
+      action: "accept",
+      content: { street: "1 Test St", city: "Testville", zip: "00001" },
+    };
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await createServer().connect(serverTransport);
+    const other = new Client({ name: "test-2", version: "0.0.0" }, { capabilities: { elicitation: {} } });
+    other.setRequestHandler(ElicitRequestSchema, async () => answer);
+    await other.connect(clientTransport);
+
+    try {
+      await other.callTool({ name: "login", arguments: { username: "demo", password: "demo1234" } });
+      await other.callTool({ name: "add_to_cart", arguments: { slug: "margherita-pizza", quantity: 1 } });
+
+      const missingPhone = await other.callTool({ name: "place_order", arguments: {} });
+      expect(JSON.stringify(missingPhone)).not.toContain("placed");
+      expect(JSON.stringify(missingPhone)).toContain("provide the delivery details");
+
+      answer = { action: "decline" };
+      const declined = await other.callTool({ name: "place_order", arguments: {} });
+      expect(JSON.stringify(declined)).toContain("Order cancelled");
+      expect(JSON.stringify(declined)).not.toContain("placed");
+    } finally {
+      await other.callTool({ name: "remove_from_cart", arguments: { slug: "margherita-pizza" } });
+      await other.close();
+    }
+  });
+});

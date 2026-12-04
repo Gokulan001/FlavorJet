@@ -7,6 +7,8 @@ import * as cart from "@/lib/core/cart";
 import * as orders from "@/lib/core/orders";
 import { formatPrice } from "@/lib/utils";
 
+const MAX_TIP_DOLLARS = 100;
+
 export function createServer() {
   const server = new McpServer({ name: "flavorjet", version: "0.1.0" })
 
@@ -514,11 +516,11 @@ export function createServer() {
         "If the client supports interactive forms, a confirmation form is shown to collect delivery details. " +
         "Otherwise, pass street/city/zip/phone (and optional tip in dollars) directly as arguments.",
       inputSchema: {
-        street: z.string().optional(),
-        city: z.string().optional(),
-        zip: z.string().optional(),
-        phone: z.string().optional(),
-        tip: z.number().min(0).optional(),
+        street: z.string().max(200).optional(),
+        city: z.string().max(100).optional(),
+        zip: z.string().max(20).optional(),
+        phone: z.string().max(30).optional(),
+        tip: z.number().min(0).max(MAX_TIP_DOLLARS).optional(),
       },
     },
     async (args) => {
@@ -555,11 +557,11 @@ export function createServer() {
             requestedSchema: {
               type: "object",
               properties: {
-                street: { type: "string", title: "Street address" },
-                city: { type: "string", title: "City" },
-                zip: { type: "string", title: "ZIP code" },
-                phone: { type: "string", title: "Phone" },
-                tip: { type: "number", title: "Tip (in dollars)", minimum: 0 },
+                street: { type: "string", title: "Street address", maxLength: 200 },
+                city: { type: "string", title: "City", maxLength: 100 },
+                zip: { type: "string", title: "ZIP code", maxLength: 20 },
+                phone: { type: "string", title: "Phone", maxLength: 30 },
+                tip: { type: "number", title: "Tip (in dollars)", minimum: 0, maximum: MAX_TIP_DOLLARS },
               },
               required: ["street", "city", "zip", "phone"],
             },
@@ -599,10 +601,18 @@ export function createServer() {
         }
       }
 
+      // Delivery details can still be incomplete here, so they are checked once more before ordering
+      if (!street || !city || !zip || !phone || (tip !== undefined && !(tip >= 0 && tip <= MAX_TIP_DOLLARS))) {
+        return {
+          content: [{ type: "text", text: `Delivery details are incomplete or invalid. Street, city, zip and phone are required, and the tip must be between 0 and ${MAX_TIP_DOLLARS} dollars.` }],
+          isError: true,
+        };
+      }
+
       const deliveryAddress = `${street}, ${city} ${zip}`;
       const tipCents = tip ? Math.round(tip * 100) : 0;
 
-      const result = await orders.placeOrder(userId, deliveryAddress, phone!, tipCents);
+      const result = await orders.placeOrder(userId, deliveryAddress, phone, tipCents);
 
       if ("error" in result) {
         return {
