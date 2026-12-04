@@ -2,12 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { getActiveCode } from "@/lib/access-gate/store";
 import { createSessionToken, GATE_COOKIE_NAME } from "@/lib/access-gate/session";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { getClientIp } from "@/lib/security/clientIp";
 
 export async function POST(req: NextRequest) {
-  const clientIp =
-    req.headers.get("x-forwarded-for")?.split(",")[0].trim()
-    ?? req.headers.get("x-real-ip")
-    ?? "unknown";
+  const clientIp = getClientIp(req.headers);
 
   const { allowed } = rateLimit(`access-gate:${clientIp}`, { limit: 10, windowMs: 60_000 });
   if (!allowed) {

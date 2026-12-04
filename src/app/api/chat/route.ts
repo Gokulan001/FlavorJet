@@ -1,12 +1,13 @@
 import { streamText, convertToModelMessages, stepCountIs, createUIMessageStream, createUIMessageStreamResponse } from "ai";
 import type { UIMessage } from "ai";
 import { getModel } from "@/lib/ai/providers";
-import { buildSystemPrompt } from "@/lib/ai/system-prompt";
+import { buildSystemPrompt, getWeatherKey } from "@/lib/ai/system-prompt";
 import { LIMITS, parseChatRequest } from "@/lib/ai/request-schema";
 import { createRAGTools } from "@/lib/rag/tools";
 import { detectIntent, getToolsForIntent } from "@/lib/ai/intent-router";
-import { semanticCache, SemanticInputCache } from "@/lib/cache/semanticInputCache";
+import { buildCacheKey, getCachedResponse, isCacheable, isCartWriteTool, storeResponse } from "@/lib/cache/responseCache";
 import { rateLimit } from "@/lib/security/rateLimit";
+import { getClientIp } from "@/lib/security/clientIp";
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -186,29 +187,6 @@ function summarizeMessages(msgs: UIMessage[]) {
   });
 }
 
-// ── Response Cache ────────────────────────────────────────────────────────────
-// Exact-match cache for identical browse queries — skips Gemini entirely on hit.
-// Only caches stateless intents (no cart, no image, no voice) on fresh sessions.
-// Uses body.tee() to capture the live stream bytes and replay them on cache hit.
-
-const RESPONSE_CACHE_INTENTS = new Set([
-  "food_search", "category_browse", "popular_browse", "dietary_search", "info",
-]);
-const RESP_CACHE_TTL = 5 * 60 * 1000; // 5 min — menu data stable within session
-const RESP_CACHE_MAX = 50;             // FIFO eviction
-
-// ── Semantic Cache Intent Filter ───────────────────────────────────────────
-// Only cache stateless/global intents. Skip user-specific queries (cart, reorder, image).
-const SEMANTIC_CACHE_INTENTS = new Set([
-  "food_search", "category_browse", "popular_browse", "dietary_search", "info",
-]);
-
-interface ResponseCacheEntry {
-  chunks: Uint8Array[];
-  ts: number;
-}
-const responseCache = new Map<string, ResponseCacheEntry>();
-
 // ── API Route ────────────────────────────────────────────────────────────────
 
 export async function POST(req: Request) {
@@ -245,11 +223,8 @@ export async function POST(req: Request) {
     const { messages, language, weather, cartContext, pendingQueue, isVoiceMode } = parsed.data;
 
     // ── Rate Limiting ─────────────────────────────────────────────────────────
-    // 30 text requests / min / IP — 10 image requests / min / IP
-    const clientIp =
-      req.headers.get("x-forwarded-for")?.split(",")[0].trim()
-      ?? req.headers.get("x-real-ip")
-      ?? "unknown";
+    // 30 text requests / min / IP, 10 image requests / min / IP
+    const clientIp = getClientIp(req.headers);
 
     const lastUserMsg = [...messages].reverse().find(m => m.role === "user");
     const lastText = lastUserMsg ? getUIMessageText(lastUserMsg) : "";
@@ -294,60 +269,28 @@ export async function POST(req: Request) {
     const optimizedMessages = optimizeUIHistory(filtered);
 
     // ── Response cache check ──────────────────────────────────────────────────
-    // Only cache: non-image, non-voice, stateless browse intents, FRESH sessions.
-    // "Fresh session" = only the current message exists (no prior conversation).
-    // Different users asking the same first question share the cache (menu is global).
-    const isPristineSession = filtered.length === 1; // only the current user message
-    const canCache = !hasImage && !isVoiceMode && isPristineSession && RESPONSE_CACHE_INTENTS.has(intent);
-    const normalizedMsg = lastText.toLowerCase().trim().replace(/\s+/g, " ");
-    const cacheKey = `${normalizedMsg}:${intent}:${language || "en"}`;
+    // Only the first message of a text chat is cached, so people asking the same
+    // opening question share one answer. The key covers language and weather too.
+    const canCache = isCacheable({
+      intent,
+      hasImage,
+      isVoiceMode,
+      messageCount: filtered.length,
+      hasPendingItems: (pendingQueue?.items.length ?? 0) > 0,
+    });
+    const cacheKey = buildCacheKey({
+      message: lastText,
+      intent,
+      language: language ?? "en",
+      weatherKey: getWeatherKey(weather),
+    });
 
     if (canCache) {
-      const hit = responseCache.get(cacheKey);
-      if (hit && Date.now() - hit.ts < RESP_CACHE_TTL) {
-        console.log(`[Chat] ⚡ RESPONSE CACHE HIT → "${cacheKey.slice(0, 60)}" (0 Gemini tokens)`);
-        const stream = new ReadableStream({
-          start(controller) {
-            for (const chunk of hit.chunks) controller.enqueue(chunk);
-            controller.close();
-          },
-        });
-        return new Response(stream, {
-          headers: {
-            "Content-Type": "text/plain; charset=utf-8",
-            "x-vercel-ai-data-stream": "v1",
-            "X-Cache-Status": "HIT",
-          },
-        });
+      const cached = getCachedResponse(cacheKey);
+      if (cached) {
+        console.log(`[Chat] Response cache hit: "${cacheKey.slice(0, 60)}"`);
+        return cached;
       }
-    }
-
-    // ── Semantic Input Cache Check ───────────────────────────────────────────
-    // Prevents duplicate Gemini calls for identical stateless queries within session TTL.
-    // Only caches: food_search, category_browse, popular_browse, dietary_search, info.
-    // Skips user-specific: cart_action, reorder, direct_order, image.
-    const canSemanticCache = SEMANTIC_CACHE_INTENTS.has(intent);
-    const normalizedQuery = lastText.toLowerCase().trim().replace(/\s+/g, " ");
-    const semanticCacheKey = SemanticInputCache.generateKey(normalizedQuery, "global");
-    const semanticCacheHit = canSemanticCache ? semanticCache.get(semanticCacheKey) : null;
-    console.log(`[Cache] intent=${intent} cacheable=${canSemanticCache} hit=${!!semanticCacheHit}`);
-
-    if (semanticCacheHit) {
-      const stream = new ReadableStream({
-        start(controller) {
-          for (const chunk of semanticCacheHit.cachedChunks) {
-            controller.enqueue(chunk);
-          }
-          controller.close();
-        },
-      });
-      return new Response(stream, {
-        headers: {
-          "Content-Type": "text/plain; charset=utf-8",
-          "x-vercel-ai-data-stream": "v1",
-          "X-Cache-Status": "SEMANTIC-HIT",
-        },
-      });
     }
 
     // ── Normal flow ──────────────────────────────────────────────────────────
@@ -380,6 +323,7 @@ export async function POST(req: Request) {
     console.log("════════════════════════════════════════════");
 
     let inputTokens = 0, outputTokens = 0, toolCallCount = 0;
+    let usedCartTool = false;
 
     const result = streamText({
       model: getModel(),
@@ -406,6 +350,7 @@ export async function POST(req: Request) {
         inputTokens += usage?.inputTokens ?? 0;
         outputTokens += usage?.outputTokens ?? 0;
         toolCallCount += (toolCalls?.length ?? 0);
+        if (toolCalls?.some((call) => isCartWriteTool(call.toolName))) usedCartTool = true;
       },
     });
 
@@ -429,57 +374,19 @@ export async function POST(req: Request) {
     });
 
     const streamResponse = createUIMessageStreamResponse({ stream });
+    streamResponse.headers.set("X-Cache-Status", canCache ? "MISS" : "BYPASS");
 
-    // ── Cache capture via body.tee() ──────────────────────────────────────────
-    // Single tee captures chunks for both response cache + semantic cache.
-    // Client gets their stream immediately; caches fill in background.
-    const needsCapture = (canCache || true) && streamResponse.body;
-    if (needsCapture && streamResponse.body) {
-      const [forClient, forCapture] = streamResponse.body.tee();
+    if (!canCache || !streamResponse.body) return streamResponse;
 
-      (async () => {
-        const reader = forCapture.getReader();
-        const chunks: Uint8Array[] = [];
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (value) chunks.push(value);
-          }
+    // The user gets one copy of the stream right away. The other copy is read in the
+    // background and stored for the next person who asks the same question.
+    const [forClient, forCapture] = streamResponse.body.tee();
+    void storeResponse(cacheKey, forCapture, () => usedCartTool);
 
-          if (chunks.length > 0) {
-            // Response cache (pristine browse sessions)
-            if (canCache) {
-              if (responseCache.size >= RESP_CACHE_MAX) {
-                const firstKey = responseCache.keys().next().value;
-                if (firstKey) responseCache.delete(firstKey);
-              }
-              responseCache.set(cacheKey, { chunks, ts: Date.now() });
-              console.log(`[Chat] ✅ RESP CACHED → "${cacheKey.slice(0, 60)}" (${chunks.length} chunks)`);
-            }
-
-            // Semantic input cache (dedup identical stateless queries)
-            if (canSemanticCache) {
-              semanticCache.set(semanticCacheKey, {
-                cachedChunks: chunks,
-                tokenUsage: { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens },
-                cachedAt: Date.now(),
-              });
-              console.log(`[Cache] Stored: key=${semanticCacheKey.slice(0,12)}... tokens=${inputTokens + outputTokens}`);
-            }
-          }
-        } catch {
-          // Fail silently — cache miss on next request is fine
-        }
-      })();
-
-      return new Response(forClient, {
-        status: streamResponse.status,
-        headers: streamResponse.headers,
-      });
-    }
-
-    return streamResponse;
+    return new Response(forClient, {
+      status: streamResponse.status,
+      headers: streamResponse.headers,
+    });
   } catch (error) {
     console.error("[Chat API] Error:", error);
     return new Response(
