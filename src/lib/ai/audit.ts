@@ -6,6 +6,7 @@ export interface ChatLogEntry {
   ip: string;
   intent?: string;
   rule?: string;
+  flags?: string[];
   durationMs: number;
   inputTokens?: number;
   outputTokens?: number;

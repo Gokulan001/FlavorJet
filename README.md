@@ -82,6 +82,7 @@ flowchart TD
     RC -->|MISS| LLM[AI Provider]
 
     LLM --> Tools[Intent-Scoped RAG Tools]
+    LLM --> Review[Reply Check]
     Tools --> Embed[Gemini Embeddings]
     Embed --> Pine[(Pinecone)]
     Pine --> Supa[(Supabase)]
@@ -98,7 +99,7 @@ flowchart TD
 | Layer         | Responsibility                                                                                                        |
 | ------------- | --------------------------------------------------------------------------------------------------------------------- |
 | Middleware    | Session auth (Lucia), access-gate HMAC verification, route protection                                                 |
-| API routes    | Strict Zod request schema (user/assistant roles only, size caps, magic-byte image check, sanitized prompt fields), per-IP sliding-window rate limits (chat, STT, TTS, access gate), prompt-injection input guard (English + 5 languages), request ids and one JSON audit log line per chat request |
+| API routes    | Strict Zod request schema (user/assistant roles only, size caps, magic-byte image check, sanitized prompt fields), per-IP sliding-window rate limits (chat, STT, TTS, access gate), prompt-injection input guard (English + 5 languages), reply check after streaming (false cart claims get a correction note; prompt leaks and unverified prices are logged), request ids and one JSON audit log line per chat request |
 | Intent router | Classifies user message into 10 types, selects minimal tool subset for the model call                                 |
 | Cache         | Exact-match response replay for first messages (FIFO-50, 5-min TTL), keyed by intent, language and weather band       |
 | AI provider   | Vercel AI SDK `streamText` with multi-step tool execution, message history compression                                |
@@ -230,7 +231,7 @@ src/
 │   ├── checkout/               Order placement
 │   └── orders/                 Order history
 ├── lib/
-│   ├── ai/                     Provider registry, intent router, system prompt builder, request schema, input guard, audit log
+│   ├── ai/                     Provider registry, intent router, system prompt builder, request schema, input guard, reply check, audit log
 │   ├── rag/                    Embeddings, Pinecone client, semantic search, tool definitions
 │   ├── cache/                  Response cache (FIFO, TTL)
 │   ├── access-gate/            HMAC session tokens, Redis/in-memory code store

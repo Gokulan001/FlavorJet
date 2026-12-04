@@ -82,6 +82,7 @@ export default defineConfig({
         "src/lib/utils/image.ts",
         "src/lib/cache/responseCache.ts",
         "src/lib/ai/inputGuard.ts",
+        "src/lib/ai/outputGuard.ts",
         "src/lib/ai/intent-router.ts",
         "src/lib/security/clientIp.ts",
         "src/app/api/stt/route.ts",
