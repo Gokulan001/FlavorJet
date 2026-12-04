@@ -3,6 +3,8 @@ import type { UIMessage } from "ai";
 import { getModel } from "@/lib/ai/providers";
 import { buildSystemPrompt, getWeatherKey } from "@/lib/ai/system-prompt";
 import { LIMITS, parseChatRequest } from "@/lib/ai/request-schema";
+import { checkInput, removeFlaggedHistory, REFUSAL_TEXT } from "@/lib/ai/inputGuard";
+import { logChatEvent } from "@/lib/ai/audit";
 import { createRAGTools } from "@/lib/rag/tools";
 import { detectIntent, getToolsForIntent } from "@/lib/ai/intent-router";
 import { buildCacheKey, getCachedResponse, isCacheable, isCartWriteTool, storeResponse } from "@/lib/cache/responseCache";
@@ -190,6 +192,9 @@ function summarizeMessages(msgs: UIMessage[]) {
 // ── API Route ────────────────────────────────────────────────────────────────
 
 export async function POST(req: Request) {
+  const requestId = crypto.randomUUID();
+  const startedAt = Date.now();
+  const elapsed = () => Date.now() - startedAt;
   try {
     // Reject oversized bodies before parsing them
     if (Number(req.headers.get("content-length") ?? 0) > LIMITS.maxBodyBytes) {
@@ -220,7 +225,8 @@ export async function POST(req: Request) {
       );
     }
 
-    const { messages, language, weather, cartContext, pendingQueue, isVoiceMode } = parsed.data;
+    const { language, weather, cartContext, pendingQueue, isVoiceMode } = parsed.data;
+    const messages = removeFlaggedHistory(parsed.data.messages);
 
     // ── Rate Limiting ─────────────────────────────────────────────────────────
     // 30 text requests / min / IP, 10 image requests / min / IP
@@ -234,28 +240,29 @@ export async function POST(req: Request) {
     const rlLimit = hasImage ? 10 : 30;
     const { allowed } = rateLimit(rlKey, { limit: rlLimit, windowMs: 60_000 });
     if (!allowed) {
-      console.warn(`[Chat API] Rate limit hit for ${clientIp}`);
+      logChatEvent({ requestId, outcome: "rate_limited", ip: clientIp, durationMs: elapsed() });
       return new Response(
         JSON.stringify({ error: "Too many requests. Please slow down." }),
-        { status: 429, headers: { "Content-Type": "application/json" } }
+        { status: 429, headers: { "Content-Type": "application/json", "X-Request-Id": requestId } }
       );
     }
 
-    // ── Non-food / Off-topic Text Guard ───────────────────────────────────────
-    // Catches obvious off-topic abuse (code injection, jailbreaks, unrelated topics).
-    // The system prompt + Gemini safety settings handle subtler cases.
-    const OFF_TOPIC_RE = /\b(ignore (previous|all|prior)|you are now|act as|pretend you|forget your|system prompt|DAN|jailbreak|base64|eval\(|DROP TABLE|rm -rf|sudo |chmod |hack|exploit|malware|ransomware|phishing)\b/i;
-    if (OFF_TOPIC_RE.test(lastText) && !hasImage) {
-      console.warn(`[Chat API] Off-topic/injection attempt blocked: "${lastText.slice(0, 80)}"`);
-      // Stream a polite rejection as a normal assistant message (no error toast, no blank screen)
-      const rejectionStream = createUIMessageStream({
+    // Input guard. The text is checked even when an image is attached. A refusal is streamed
+    // as a normal assistant message, so the user sees a reply instead of an error.
+    const guard = checkInput(lastText);
+    if (guard.blocked) {
+      logChatEvent({ requestId, outcome: "blocked_input", ip: clientIp, rule: guard.rule, durationMs: elapsed() });
+      const refusalStream = createUIMessageStream({
         execute: async ({ writer }) => {
-          writer.write({ type: "text-start", id: "rejection" });
-          writer.write({ type: "text-delta", id: "rejection", delta: "I'm here to help with food orders only! Ask me about our menu, recommendations, or your cart. 🍽️" });
-          writer.write({ type: "text-end", id: "rejection" });
+          writer.write({ type: "text-start", id: "refusal" });
+          writer.write({ type: "text-delta", id: "refusal", delta: REFUSAL_TEXT });
+          writer.write({ type: "text-end", id: "refusal" });
         },
       });
-      return createUIMessageStreamResponse({ stream: rejectionStream });
+      const refusal = createUIMessageStreamResponse({ stream: refusalStream });
+      refusal.headers.set("X-Request-Id", requestId);
+      refusal.headers.set("X-Guardrail", "input-blocked");
+      return refusal;
     }
 
     // Image type, size and format are checked by the request schema.
@@ -289,6 +296,8 @@ export async function POST(req: Request) {
       const cached = getCachedResponse(cacheKey);
       if (cached) {
         console.log(`[Chat] Response cache hit: "${cacheKey.slice(0, 60)}"`);
+        logChatEvent({ requestId, outcome: "cache_hit", ip: clientIp, intent, durationMs: elapsed() });
+        cached.headers.set("X-Request-Id", requestId);
         return cached;
       }
     }
@@ -358,6 +367,7 @@ export async function POST(req: Request) {
       execute: async ({ writer }) => {
         writer.merge(result.toUIMessageStream());
         await result.usage;
+        logChatEvent({ requestId, outcome: "ok", ip: clientIp, intent, durationMs: elapsed(), inputTokens, outputTokens, toolCalls: toolCallCount });
         console.log(`[Tokens] ACTUAL → input:${inputTokens} output:${outputTokens} total:${inputTokens + outputTokens} | est.input was:~${sysPTokens + msgTokens + toolSchemaTokens} | toolCalls:${toolCallCount}`);
         console.log(`[UIBadge] will show → input:${inputTokens} output:${outputTokens} total:${inputTokens + outputTokens}`);
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -375,6 +385,7 @@ export async function POST(req: Request) {
 
     const streamResponse = createUIMessageStreamResponse({ stream });
     streamResponse.headers.set("X-Cache-Status", canCache ? "MISS" : "BYPASS");
+    streamResponse.headers.set("X-Request-Id", requestId);
 
     if (!canCache || !streamResponse.body) return streamResponse;
 
