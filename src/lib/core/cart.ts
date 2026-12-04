@@ -86,6 +86,10 @@ export async function getCartCount(userId: number) {
 // ── Add to Cart ──────────────────────────────────────────────────────────────
 // If an item with the exact same modifiers already exists, increase quantity.
 // If modifiers differ, add as a new cart item.
+// A cart line is capped so repeated adds or a bad tool call can't create huge orders.
+export const MAX_LINE_QUANTITY = 99;
+const clampQuantity = (q: number) => Math.min(Math.max(Math.floor(q) || 1, 1), MAX_LINE_QUANTITY);
+
 export async function addToCart(
   userId: number,
   menuItemId: number,
@@ -93,6 +97,7 @@ export async function addToCart(
   modifierIds: number[] = [],
 ) {
   try {
+    quantity = clampQuantity(quantity);
     const sortedMods = [...modifierIds].sort((a, b) => a - b);
 
     // Check existing cart items for this menu item
@@ -121,7 +126,7 @@ export async function addToCart(
       if (match) {
         // Same item + same modifiers → just bump quantity
         db.update(cartItems)
-          .set({ quantity: match.quantity + quantity })
+          .set({ quantity: Math.min(match.quantity + quantity, MAX_LINE_QUANTITY) })
           .where(eq(cartItems.id, match.id))
           .run();
       } else {
@@ -196,7 +201,7 @@ export async function updateCartQuantity(userId: number, cartItemId: number, qua
       db.delete(cartItemModifiers).where(eq(cartItemModifiers.cartItemId, cartItemId)).run();
       db.delete(cartItems).where(and(eq(cartItems.id, cartItemId), eq(cartItems.userId, userId))).run();
     } else {
-      db.update(cartItems).set({ quantity }).where(and(eq(cartItems.id, cartItemId), eq(cartItems.userId, userId))).run();
+      db.update(cartItems).set({ quantity: Math.min(Math.floor(quantity), MAX_LINE_QUANTITY) }).where(and(eq(cartItems.id, cartItemId), eq(cartItems.userId, userId))).run();
     }
   } catch {
     // prevent hang

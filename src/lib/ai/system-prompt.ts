@@ -22,6 +22,8 @@ const LANG_NAME: Record<Language, string> = {
   sv: "Swedish", da: "Danish", fi: "Finnish", no: "Norwegian", sk: "Slovak",
 };
 
+export const SUPPORTED_LANGUAGES = Object.keys(LANG_NAME) as [Language, ...Language[]];
+
 // ── Compact cart/pending serializers ─────────────────────────────────────────
 
 function serializeCart(cart: CartContext | null | undefined): string {
