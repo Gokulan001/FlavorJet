@@ -52,6 +52,8 @@ See [Local Setup](#local-setup) for full environment variable reference and data
 
 - **RAG pipeline (Pinecone + Supabase enrichment)** — User queries are embedded with `gemini-embedding-001` (768-dimensional), matched against a Pinecone vector index of menu items, then enriched with live price/availability data from Supabase. Both the embedding layer and the Pinecone query layer maintain independent in-memory caches with TTL eviction to avoid redundant external calls on repeated queries.
 
+- **AI guardrails:** Every chat request passes a strict schema (roles, sizes, image type from the file bytes), per-client rate limits, an input guard for prompt injection, bounded tool arguments and a reply check that adds a note when the assistant claims a cart change it did not make. Each request gets an `X-Request-Id` and one audit log line without the message text. The layers, threat model, measured results and known gaps are in [AI_GUARDRAILS.md](AI_GUARDRAILS.md).
+
 - **Response caching:** The first message of a text chat is cached by intent, language and weather band, and replayed as the full stream, so a repeat question costs zero model calls. Only menu-only intents (browse, search, info) are cached. Voice, image and mid-conversation messages, failed streams and replies that touched the cart are never cached, and a replay never re-reports token usage.
 
 - **Voice pipeline (ElevenLabs, server-proxied):** STT (Scribe v1) and TTS (Turbo v2.5) proxied through Next.js API routes so the ElevenLabs API key never reaches the client. Both routes are rate limited per client and check upload size, file type and language before calling ElevenLabs. The system prompt adapts for voice mode (capped response length, no markdown formatting).
@@ -118,7 +120,7 @@ flowchart TD
 | **Voice**          | ElevenLabs Scribe v1 (STT), Turbo v2.5 (TTS), server-side proxied                                                      |
 | **Auth and Data**  | Lucia 3 (session auth), SQLite via better-sqlite3 + Drizzle ORM 0.45, Supabase (menu/restaurant catalog)               |
 | **Infrastructure** | Upstash Redis (access-gate code store), Cloudinary (image hosting), Zod (request validation)                           |
-| **MCP**            | `@modelcontextprotocol/sdk` 1.20, stdio transport, elicitation + sampling support                                      |
+| **MCP**            | `@modelcontextprotocol/sdk` 1.x, stdio transport, elicitation + sampling support                                      |
 | **Testing**        | Vitest 4.1 + Testing Library + happy-dom (unit/component), Playwright 1.60 (e2e)                                       |
 
 ---
@@ -140,6 +142,7 @@ Create `.env.local` at the project root. The app degrades gracefully — omitted
 | `GOOGLE_GENERATIVE_AI_API_KEY`  | Chat completions + embeddings (required if provider is `google`)         |
 | `OPENAI_API_KEY`                | Chat (required if provider is `openai`)                                  |
 | `ANTHROPIC_API_KEY`             | Chat (required if provider is `anthropic`)                               |
+| `ANTHROPIC_BASE_URL`            | Gateway base URL for Claude, without `/v1` (optional)                    |
 | `PINECONE_API_KEY`              | RAG vector search                                                        |
 | `PINECONE_INDEX_NAME`           | RAG index name                                                           |
 | `NEXT_PUBLIC_SUPABASE_URL`      | Menu data (client) — bare project URL, e.g. `https://xxx.supabase.co`, **no** `/rest/v1/` suffix (the client library appends that itself) |
@@ -149,6 +152,8 @@ Create `.env.local` at the project root. The app degrades gracefully — omitted
 | `ELEVENLABS_API_KEY`            | Voice STT + TTS (optional)                                               |
 | `ELEVENLABS_VOICE_ID`           | TTS voice selection (optional, defaults to Sarah)                        |
 | `ACCESS_GATE_SECRET`            | HMAC signing for access-gate cookies (optional)                          |
+| `ACCESS_GATE_ADMIN_SECRET`      | Lets you rotate the access code through `/api/access-gate/admin` (optional) |
+| `NEXT_PUBLIC_APP_URL`           | Origin allowed to call the API routes (optional, defaults to `http://localhost:3000`) |
 | `UPSTASH_REDIS_REST_URL`        | Access-gate code store in production (optional, falls back to in-memory) |
 | `UPSTASH_REDIS_REST_TOKEN`      | Access-gate Redis auth (optional)                                        |
 | `CLOUDINARY_CLOUD_NAME`         | Image uploads (optional)                                                 |
@@ -250,7 +255,7 @@ src/
 
 packages/
 ├── mcp-server/                 MCP server: ordering domain over stdio (tools, resources, elicitation)
-└── mcp-host/                   MCP host: agent loop, streaming, sampling delegation
+└── mcp-host/                   MCP host: agent loop, step limit, confirmations, sampling delegation
 
 scripts/
 └── redteam-live.ts             Runs the red-team cases against the real model (npm run eval:live)
