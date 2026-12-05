@@ -162,7 +162,7 @@ Create `.env.local` at the project root. The app degrades gracefully — omitted
 ```bash
 npx drizzle-kit push              # Apply Drizzle schema to local SQLite
 npx tsx src/db/seed.ts            # Seed menu items
-npm run db:sync-menu              # Match the local menu to Supabase (source of truth); safe to re-run
+npm run db:sync-menu              # Copy the Supabase menu into local SQLite; run after seeding or when the Supabase menu changed (safe to re-run)
 npx tsx src/lib/rag/seed-vectors.ts  # Embed menu items into Pinecone (run once)
 ```
 
