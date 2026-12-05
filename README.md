@@ -58,7 +58,7 @@ See [Local Setup](#local-setup) for full environment variable reference and data
 
 - **Voice pipeline (ElevenLabs, server-proxied):** STT (Scribe v1) and TTS (Turbo v2.5) proxied through Next.js API routes so the ElevenLabs API key never reaches the client. Both routes are rate limited per client and check upload size, file type and language before calling ElevenLabs. The system prompt adapts for voice mode (capped response length, no markdown formatting).
 
-- **Interview access gate** — A signed, time-boxed cookie system (HMAC-SHA256, timing-safe comparison) backed by Upstash Redis stores a rotating access code and issues expiring tokens. The Next.js middleware verifies this token before proxying requests to the token-costing routes (`/api/chat`, `/api/stt`, `/api/tts`). This protects the live deployed demo from unbounded API spend while remaining transparent to interviewers given a code.
+- **Interview access gate**: A signed, time-boxed cookie system (HMAC-SHA256, timing-safe comparison) keeps a rotating access code in one Supabase row and issues expiring tokens. The Next.js middleware verifies this token before proxying requests to the token-costing routes (`/api/chat`, `/api/stt`, `/api/tts`). This protects the live deployed demo from unbounded API spend while remaining transparent to interviewers given a code.
 
 - **MCP packages** — A standalone MCP server (`@flavorjet/mcp-server`) exposes the ordering domain (auth, menu browse, cart, orders) over stdio with tools, resources, and elicitation support. A separate MCP host (`@flavorjet/mcp-host`) implements a multi-server agent loop with streaming, elicitation handling, and sampling delegation to Claude. The host caps the loop at 10 steps, asks the user before placing an order, removing cart items or writing files, and lets the user decline or cancel a form. Both are built on `@modelcontextprotocol/sdk`.
 
@@ -119,7 +119,7 @@ flowchart TD
 | **AI and RAG**     | Vercel AI SDK 6, `@ai-sdk/google` + `@ai-sdk/anthropic` + `@ai-sdk/openai`, `@google/genai` (embeddings), Pinecone 7.1 |
 | **Voice**          | ElevenLabs Scribe v1 (STT), Turbo v2.5 (TTS), server-side proxied                                                      |
 | **Auth and Data**  | Own session auth (scrypt passwords, `auth_session` cookie), Supabase Postgres via node-postgres (`pg`) + Drizzle ORM 0.45 (menu, users, carts, orders) |
-| **Infrastructure** | Upstash Redis (access-gate code store), Cloudinary (image hosting), Zod (request validation)                           |
+| **Infrastructure** | Cloudinary (image hosting), Zod (request validation)                                                                  |
 | **MCP**            | `@modelcontextprotocol/sdk` 1.x, stdio transport, elicitation + sampling support                                      |
 | **Testing**        | Vitest 4.1 + Testing Library + happy-dom (unit/component), Playwright 1.60 (e2e)                                       |
 
@@ -156,8 +156,6 @@ Create `.env.local` at the project root. The app degrades gracefully — omitted
 | `ACCESS_GATE_SECRET`            | HMAC signing for access-gate cookies (optional)                          |
 | `ACCESS_GATE_ADMIN_SECRET`      | Lets you rotate the access code through `/api/access-gate/admin` (optional) |
 | `NEXT_PUBLIC_APP_URL`           | Origin allowed to call the API routes (optional, defaults to `http://localhost:3000`) |
-| `UPSTASH_REDIS_REST_URL`        | Access-gate code store in production (optional, falls back to in-memory) |
-| `UPSTASH_REDIS_REST_TOKEN`      | Access-gate Redis auth (optional)                                        |
 | `CLOUDINARY_CLOUD_NAME`         | Image uploads (optional)                                                 |
 | `CLOUDINARY_API_KEY`            | Image uploads (optional)                                                 |
 | `CLOUDINARY_API_SECRET`         | Image uploads (optional)                                                 |
@@ -194,11 +192,11 @@ The AI chat, STT, and TTS routes consume real API credits per request. The gate 
 
 How it works:
 
-1. A rotating access code is stored in Upstash Redis with a configurable TTL.
-2. On successful code entry at `/gate`, the server issues an HMAC-SHA256-signed cookie with a time-boxed expiry.
+1. A rotating access code is stored in one row of the Supabase table `flavorjet.access_gate_code` with a configurable TTL. Setting a new code replaces the old one.
+2. On successful code entry at `/gate`, the server issues an HMAC-SHA256-signed cookie with a time-boxed expiry, and the page reloads so the cookie is used straight away.
 3. The Next.js middleware (`src/proxy.ts`) verifies this cookie with timing-safe comparison before forwarding requests to `/api/chat`, `/api/stt`, `/api/tts`.
-4. All non-AI routes (menu, cart, checkout, orders, auth) remain fully open — no gate required.
-5. In development, the store falls back to in-memory (no Redis dependency for local work).
+4. All non-AI routes (menu, cart, checkout, orders, auth) remain fully open, no gate required.
+5. Local development and production use the same Supabase database, so they share one code. There is nothing else to set up: rotate the code with `POST /api/access-gate/admin` (header `x-admin-secret`, body `{"code": "...", "ttlMinutes": 120}`).
 
 ---
 
@@ -252,7 +250,7 @@ src/
 │   ├── ai/                     Provider registry, intent router, system prompt builder, request schema, input guard, reply check, audit log
 │   ├── rag/                    Embeddings, Pinecone client, semantic search, reranking, category detection, tool definitions
 │   ├── cache/                  Response cache (FIFO, TTL)
-│   ├── access-gate/            HMAC session tokens, Redis/in-memory code store
+│   ├── access-gate/            HMAC session tokens, code store (one Supabase row)
 │   ├── security/               Sliding-window rate limiter, client IP helper, XSS sanitization
 │   ├── supabase/               Client + typed query modules (menu, restaurant)
 │   └── i18n/                   Voice-mode localization strings
