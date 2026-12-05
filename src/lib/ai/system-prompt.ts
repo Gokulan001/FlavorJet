@@ -1,4 +1,5 @@
 import type { CartContext, PendingQueue } from "@/components/chat/types";
+import { MENU_CATEGORY_SLUGS } from "@/lib/rag/categories";
 
 export type Language =
   | "en" | "es" | "ar" | "ta" | "fr" | "zh" | "hi" | "pt"
@@ -134,7 +135,7 @@ export async function buildSystemPrompt(
 
   // Tool usage guidance — prevents slug mismatches, redundant calls, and hallucinated confirmations
   lines.push(`Tool rules: add_to_cart must use exact slug from tool results — never invent/shorten. Batch multi-item orders in ONE add_to_cart call. If needsModifiers returned: don't repeat the call, app handles it. Never say "added ✓" without a successful add_to_cart response. After successful add, don't re-search the same items.`);
-  lines.push(`Category slugs (use EXACTLY): burgers | pizza | pasta-and-noodles | salads | soups | appetizers | desserts | seafood | steaks-and-grills. For combo orders (e.g. "1 tiramisu and a salad"): add_to_cart the specific item first, then call get_category_items for the category part and show the cards so user can pick.`);
+  lines.push(`Category slugs (use EXACTLY): ${MENU_CATEGORY_SLUGS.join(" | ")}. Soups are in beverages. For combo orders (e.g. "1 tiramisu and a salad"): add_to_cart the specific item first, then call get_category_items for the category part and show the cards so user can pick.`);
 
   return lines.join("\n");
 }

@@ -19,7 +19,7 @@ function seedPairingCategories() {
     "appetizers",
     "burgers",
     "salads",
-    "pasta-and-noodles",
+    "pasta",
     "desserts",
     "pizza",
   ];
@@ -73,7 +73,7 @@ describe("getRecommendations", () => {
     expect(getRecommendations([Number(r.lastInsertRowid)], [])).toEqual([]);
   });
 
-  it("returns items from paired categories when cart has burgers (pairs: appetizers, desserts, soups)", () => {
+  it("returns items from paired categories when cart has burgers (pairs: appetizers, desserts, beverages)", () => {
     const ids = seedPairingCategories();
     seedItem(ids["burgers"], { name: "B Burger", slug: "b-burger" });
     seedItem(ids["appetizers"], { name: "Wings", slug: "wings" });

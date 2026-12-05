@@ -58,7 +58,8 @@ export const embedBatch = async (texts: string[]): Promise<number[][]> => {
     contents: texts,
     config: { 
       outputDimensionality: 768,
-      taskType: "RETRIEVAL_QUERY"
+      // Stored menu items are documents; search queries use RETRIEVAL_QUERY
+      taskType: "RETRIEVAL_DOCUMENT"
     }
   });
 

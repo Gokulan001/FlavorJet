@@ -15,7 +15,7 @@ const fetchMenuItems = async () => {
   // Hint: Use supabaseServer.from("menu_items").select(...)
 // Hint: Select: id, name, description, price, category_id, is_vegetarian, is_vegan, is_gluten_free, allergens
 // Hint: Return the full array of items
-    const { data, error } = await supabaseServer.from("menu_items").select("*");
+    const { data, error } = await supabaseServer.from("menu_items").select("*, categories(slug)");
     if (error) {
         console.error("Error fetching menu items:", error);
         throw error;
@@ -57,10 +57,12 @@ export const seedVectors = async () => {
         metadata: {
             name: item.name,
             category_id: item.category_id,
+            category: item.categories?.slug ?? "",
             price: item.price,
             is_vegetarian: item.is_vegetarian,
             is_vegan: item.is_vegan,
             is_gluten_free: item.is_gluten_free,
+            is_spicy: item.is_spicy,
             allergens: item.allergens,
         },
     }));

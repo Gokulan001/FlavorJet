@@ -1,5 +1,7 @@
 import { embedText } from "./embeddings";
 import { searchSimilar } from "./pinecone";
+import { detectCategory } from "./categories";
+import { isRerankEnabled, rerankItems } from "./rerank";
 import { getMenuItemsByIds } from "@/lib/supabase/queries/menu";
 import type { MenuItemResult } from "@/lib/supabase/queries/menu";
 
@@ -9,34 +11,28 @@ export interface SearchResult extends MenuItemResult {
   score: number; // Pinecone similarity score (0-1)
 }
 
+const MAX_CANDIDATES = 50;
+
 export interface PriceFilter {
   maxDollars?: number; // e.g. 12 for "under $12"
   minDollars?: number; // e.g. 20 for "over $20"
 }
 
-// ── Category Detection ───────────────────────────────────────────────────────
-// Map user query keywords to actual Supabase category slugs.
-// Slugs: burgers | pizza | pasta-and-noodles | salads | soups | appetizers | desserts | seafood | steaks-and-grills
-const CATEGORY_KEYWORDS: Record<string, string[]> = {
-  "burgers": ["burger", "burgers", "patty", "smash burger"],
-  "pizza": ["pizza", "pizzas", "margherita", "pepperoni"],
-  "salads": ["salad", "salads", "caesar", "greek salad"],
-  "pasta-and-noodles": ["pasta", "pastas", "spaghetti", "noodle", "noodles", "carbonara", "fettuccine", "penne", "linguine", "risotto"],
-  "seafood": ["fish", "salmon", "shrimp", "crab", "seafood", "lobster", "scallop", "tuna", "clam", "chowder"],
-  "desserts": ["dessert", "desserts", "cake", "brownie", "tiramisu", "cheesecake", "pudding", "ice cream", "tart", "sweet"],
-  "soups": ["soup", "soups", "bisque", "broth", "stew"],
-  "appetizers": ["appetizer", "appetizers", "starter", "starters", "wings", "rings", "bruschetta", "poppers", "dip"],
-  "steaks-and-grills": ["steak", "steaks", "grill", "grilled", "ribeye", "sirloin", "bbq", "barbecue", "beef"],
-};
+export interface DietaryFilter {
+  vegan?: boolean;
+  vegetarian?: boolean;
+  glutenFree?: boolean;
+}
 
-function detectCategory(query: string): string | null {
-  const lowerQuery = query.toLowerCase();
-  for (const [category, keywords] of Object.entries(CATEGORY_KEYWORDS)) {
-    if (keywords.some(kw => lowerQuery.includes(kw))) {
-      return category;
-    }
-  }
-  return null;
+// Dietary flags are stored on every vector, so Pinecone can filter before it ranks.
+// Vegan already implies vegetarian, so only one of the two is sent.
+function toMetadataFilter(dietary?: DietaryFilter): Record<string, unknown> | undefined {
+  if (!dietary) return undefined;
+  const filter: Record<string, unknown> = {};
+  if (dietary.vegan) filter.is_vegan = { $eq: true };
+  else if (dietary.vegetarian) filter.is_vegetarian = { $eq: true };
+  if (dietary.glutenFree) filter.is_gluten_free = { $eq: true };
+  return Object.keys(filter).length > 0 ? filter : undefined;
 }
 
 // ── Semantic Search Pipeline ─────────────────────────────────────────────────
@@ -44,22 +40,27 @@ function detectCategory(query: string): string | null {
 // 2. Search Pinecone for similar menu item vectors
 // 3. Enrich top results with live Supabase data (price, availability, full details)
 // 4. Optionally filter by price (in-memory, parses "$12.99" format)
-// 5. Return results ordered by similarity score
+// 5. Rerank the remaining candidates against the query (falls back to similarity order)
+// 6. Return the top results
 
 export async function semanticSearch(
   query: string,
   topK: number = 6,
-  priceFilter?: PriceFilter
+  priceFilter?: PriceFilter,
+  dietary?: DietaryFilter
 ): Promise<SearchResult[]> {
   try {
     // Fetch more items when price-filtering so we have enough after filtering
-    const fetchK = priceFilter ? Math.max(topK * 2, 12) : topK;
+    const baseK = priceFilter ? Math.max(topK * 2, 12) : topK;
+    // The reranker needs a wider candidate pool to have something to reorder
+    const rerank = isRerankEnabled();
+    const fetchK = rerank ? Math.min(Math.max(topK * 3, 20, baseK), MAX_CANDIDATES) : baseK;
 
     // Step 1: Embed the query (use RETRIEVAL_QUERY task type for search queries)
     const queryVector = await embedText(query);
 
     // Step 2: Search Pinecone for similar vectors
-    const matches = await searchSimilar(queryVector, fetchK);
+    const matches = await searchSimilar(queryVector, fetchK, toMetadataFilter(dietary));
 
     if (matches.length === 0) return [];
 
@@ -102,6 +103,8 @@ export async function semanticSearch(
         return true;
       });
     }
+
+    if (rerank) results = await rerankItems(query, results, topK);
 
     return results.slice(0, topK);
   } catch (error) {

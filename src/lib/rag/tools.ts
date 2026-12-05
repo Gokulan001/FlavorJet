@@ -1,6 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { semanticSearch } from "./search";
+import { MENU_CATEGORY_SLUGS } from "./categories";
 import {
   getCategoryItemsFromSupabase,
   getPopularItemsFromSupabase,
@@ -97,7 +98,7 @@ export function createRAGTools() {
           max_price !== undefined || min_price !== undefined
             ? { maxDollars: max_price, minDollars: min_price }
             : undefined;
-        let results = await semanticSearch(query, limit * 2, priceFilter); // Fetch extra to account for filtering
+        let results = await semanticSearch(query, limit * 2, priceFilter, { vegan, vegetarian, glutenFree }); // Fetch extra to account for filtering
 
         // Apply dietary filters
         if (vegan) {
@@ -135,31 +136,26 @@ export function createRAGTools() {
 
     // 3. Category items (Supabase)
     get_category_items: tool({
-      description: "List all items in a menu category. Use exact slugs: burgers, pizza, pasta-and-noodles, salads, soups, appetizers, desserts, seafood, steaks-and-grills.",
+      description: `List all items in a menu category. Use exact slugs: ${MENU_CATEGORY_SLUGS.join(", ")}. Soups are in beverages.`,
       inputSchema: z.object({
-        categorySlug: z.string().max(60).describe("Exact category slug: burgers | pizza | pasta-and-noodles | salads | soups | appetizers | desserts | seafood | steaks-and-grills"),
+        categorySlug: z.string().max(60).describe(`Exact category slug: ${MENU_CATEGORY_SLUGS.join(" | ")}`),
       }),
       execute: async ({ categorySlug }) => {
         // Normalize slug — Gemini sometimes uses singular/wrong forms
         const SLUG_MAP: Record<string, string> = {
           "salad": "salads",
-          "pasta": "pasta-and-noodles",
-          "noodle": "pasta-and-noodles",
-          "noodles": "pasta-and-noodles",
-          "steak": "steaks-and-grills",
-          "steaks": "steaks-and-grills",
-          "grill": "steaks-and-grills",
-          "grills": "steaks-and-grills",
-          "steak-and-grill": "steaks-and-grills",
+          "noodle": "pasta",
+          "noodles": "pasta",
           "appetizer": "appetizers",
           "starter": "appetizers",
           "starters": "appetizers",
-          "soup": "soups",
+          "soup": "beverages",
+          "soups": "beverages",
           "dessert": "desserts",
           "burger": "burgers",
           "sea-food": "seafood",
-          "sandwich": "appetizers", // fallback — no sandwich category
-          "sandwiches": "appetizers",
+          "sandwich": "burgers", // sandwiches and wraps are filed under burgers
+          "sandwiches": "burgers",
         };
         const normalized = SLUG_MAP[categorySlug.toLowerCase()] ?? categorySlug.toLowerCase();
         console.log(`[get_category_items] "${categorySlug}" → normalized: "${normalized}"`);
@@ -171,7 +167,7 @@ export function createRAGTools() {
           rawItems = await getCategoryItemsFromSupabase(categorySlug);
         }
 
-        if (rawItems.length === 0) return { found: false, message: `No items in "${normalized}". Available: burgers, pizza, pasta-and-noodles, salads, soups, appetizers, desserts, seafood, steaks-and-grills` };
+        if (rawItems.length === 0) return { found: false, message: `No items in "${normalized}". Available: ${MENU_CATEGORY_SLUGS.join(", ")}` };
         const items = rawItems.map((r) => toMinimalItem(r, getItemDisplayExtras(r.slug)));
         return { found: true, category: normalized, items };
       },

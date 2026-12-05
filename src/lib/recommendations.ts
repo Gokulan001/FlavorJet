@@ -14,17 +14,17 @@ export interface RecommendedItem {
   hasModifiers: boolean;
 }
 
-// Which categories complement each other
+// Which categories complement each other (slugs as in the Supabase menu; soups are in beverages)
 const CATEGORY_PAIRINGS: Record<string, string[]> = {
-  appetizers: ["burgers", "pizza", "steaks-and-grills"],
-  salads: ["pasta-and-noodles", "seafood", "soups"],
-  soups: ["salads", "burgers", "pasta-and-noodles"],
-  "pasta-and-noodles": ["salads", "appetizers", "desserts"],
-  burgers: ["appetizers", "desserts", "soups"],
+  appetizers: ["burgers", "pizza", "asian"],
+  salads: ["pasta", "seafood", "beverages"],
+  beverages: ["salads", "burgers", "pasta"],
+  pasta: ["salads", "appetizers", "desserts"],
+  burgers: ["appetizers", "desserts", "beverages"],
   pizza: ["appetizers", "salads", "desserts"],
-  seafood: ["salads", "soups", "desserts"],
-  desserts: ["pizza", "burgers", "pasta-and-noodles"],
-  "steaks-and-grills": ["appetizers", "salads", "desserts"],
+  seafood: ["salads", "beverages", "desserts"],
+  desserts: ["pizza", "burgers", "pasta"],
+  asian: ["appetizers", "salads", "desserts"],
 };
 
 const MAX_RECOMMENDATIONS = 6;
