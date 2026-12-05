@@ -3,8 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Star, ArrowLeft, Flame, TrendingUp, Sparkles } from "lucide-react";
 import { db } from "@/db";
-import { categories, menuItems, modifierGroups } from "@/db/schema";
-import { eq, asc } from "drizzle-orm";
+import { categories, menuItems, modifierGroups } from "@/db/menu-schema";
+import { eq, asc, inArray } from "drizzle-orm";
 import { formatPrice } from "@/lib/utils";
 import QuickAddButton from "@/components/menu/QuickAddButton";
 import SearchBar from "@/components/menu/SearchBar";
@@ -18,11 +18,11 @@ interface Props {
 
 export async function generateMetadata({ params }: Props) {
   const { categorySlug } = await params;
-  const category = db
+  const [category] = await db
     .select()
     .from(categories)
     .where(eq(categories.slug, categorySlug))
-    .get();
+    .limit(1);
 
   if (!category) return { title: "Category Not Found" };
   return {
@@ -58,29 +58,32 @@ function getItemBadge(slug: string) {
 export default async function CategoryPage({ params }: Props) {
   const { categorySlug } = await params;
 
-  const category = db
+  const [category] = await db
     .select()
     .from(categories)
     .where(eq(categories.slug, categorySlug))
-    .get();
+    .limit(1);
 
   if (!category) notFound();
 
-  const items = db
+  const items = await db
     .select()
     .from(menuItems)
     .where(eq(menuItems.categoryId, category.id))
-    .orderBy(asc(menuItems.name))
-    .all();
+    .orderBy(asc(menuItems.name));
 
-  const itemsWithModifierInfo = items.map((item) => {
-    const groups = db
-      .select()
-      .from(modifierGroups)
-      .where(eq(modifierGroups.menuItemId, item.id))
-      .all();
-    return { ...item, hasModifiers: groups.length > 0 };
-  });
+  const groupRows = items.length === 0
+    ? []
+    : await db
+        .select({ menuItemId: modifierGroups.menuItemId })
+        .from(modifierGroups)
+        .where(inArray(modifierGroups.menuItemId, items.map((item) => item.id)));
+  const itemsWithGroups = new Set(groupRows.map((g) => g.menuItemId));
+
+  const itemsWithModifierInfo = items.map((item) => ({
+    ...item,
+    hasModifiers: itemsWithGroups.has(item.id),
+  }));
 
   return (
     <>

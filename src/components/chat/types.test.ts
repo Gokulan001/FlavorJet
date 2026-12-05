@@ -25,6 +25,15 @@ describe("getMessageText", () => {
     expect(getMessageText(msg)).toBe("Hello world");
   });
 
+  it("puts a paragraph break between parts that have no spacing of their own", () => {
+    const msg: UIMessage = {
+      id: "1",
+      role: "assistant",
+      parts: [textPart("Added to your cart."), toolPart(), textPart("The pizza needs options.")],
+    };
+    expect(getMessageText(msg)).toBe("Added to your cart.\n\nThe pizza needs options.");
+  });
+
   it("filters out non-text parts (tool-invocation etc.)", () => {
     const msg: UIMessage = {
       id: "1",

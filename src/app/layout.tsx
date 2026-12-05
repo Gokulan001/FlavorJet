@@ -36,7 +36,7 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   const { user } = await verifyAuth();
-  const cartCount = user ? getCartCountForUser(Number(user.id)) : 0;
+  const cartCount = user ? await getCartCountForUser(Number(user.id)) : 0;
 
   const userData = user
     ? { username: user.username, profilePicture: user.profilePicture }
@@ -55,7 +55,7 @@ export default async function RootLayout({
         <ThemeProvider>
           <ToastProvider>
             <Navbar user={userData} cartCount={cartCount} />
-            <main className="min-h-screen pt-20">{children}</main>
+            <main className="min-h-screen pt-20 overflow-x-clip">{children}</main>
             <Footer />
             <AIFloatingButton />
           </ToastProvider>

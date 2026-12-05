@@ -12,36 +12,32 @@ vi.mock("next/cache", () => ({
 
 vi.mock("@/db", async () => {
   const m = await import("@/test/db");
-  return { sqlite: m.getTestSqlite(), db: m.getTestDb() };
+  return { db: await m.getTestDb() };
 });
 
 const { default: OrdersPage } = await import("./page");
-const { resetTestDb, getTestSqlite } = await import("@/test/db");
+const { resetTestDb, queryOne } = await import("@/test/db");
 const { clearMockHeadersAndCookies } = await import("@/test/mocks/next-headers");
 const { createAuthSession } = await import("@/lib/auth");
 
-function createUser(username: string): number {
-  return (
-    getTestSqlite()
-      .prepare(
-        "INSERT INTO users (username, email, password) VALUES (?, ?, ?) RETURNING id",
-      )
-      .get(username, `${username}@test.com`, "hash:salt") as { id: number }
-  ).id;
+async function createUser(username: string): Promise<number> {
+  const row = await queryOne<{ id: number }>(
+    "INSERT INTO users (username, email, password) VALUES (?, ?, ?) RETURNING id",
+    [username, `${username}@test.com`, "hash:salt"],
+  );
+  return row!.id;
 }
 
-function insertOrder(
+async function insertOrder(
   userId: number,
   total: number,
   status: string = "confirmed",
-) {
-  return Number(
-    getTestSqlite()
-      .prepare(
-        "INSERT INTO orders (user_id, status, total, tip) VALUES (?, ?, ?, 0)",
-      )
-      .run(userId, status, total).lastInsertRowid,
+): Promise<number> {
+  const row = await queryOne<{ id: number }>(
+    "INSERT INTO orders (user_id, status, total, tip) VALUES (?, ?, ?, 0) RETURNING id",
+    [userId, status, total],
   );
+  return row!.id;
 }
 
 async function renderPage() {
@@ -49,8 +45,8 @@ async function renderPage() {
   return render(elem as React.ReactElement);
 }
 
-beforeEach(() => {
-  resetTestDb();
+beforeEach(async () => {
+  await resetTestDb();
   clearMockHeadersAndCookies();
 });
 
@@ -63,17 +59,17 @@ describe("OrdersPage", () => {
   });
 
   it("renders the empty-state view when authenticated but no orders exist", async () => {
-    const userId = createUser("alice");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
     await renderPage();
     expect(screen.getByText(/No orders yet/i)).toBeInTheDocument();
   });
 
   it("renders one order card per row, each linking to /orders/{id}", async () => {
-    const userId = createUser("alice");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
-    const oneId = insertOrder(userId, 1000);
-    const twoId = insertOrder(userId, 2500);
+    const oneId = await insertOrder(userId, 1000);
+    const twoId = await insertOrder(userId, 2500);
     await renderPage();
 
     const oneLink = document.querySelector(`a[href="/orders/${oneId}"]`);
@@ -87,10 +83,10 @@ describe("OrdersPage", () => {
   });
 
   it("applies distinct status badge classes per status", async () => {
-    const userId = createUser("alice");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
-    insertOrder(userId, 1000, "confirmed");
-    insertOrder(userId, 2000, "cancelled");
+    await insertOrder(userId, 1000, "confirmed");
+    await insertOrder(userId, 2000, "cancelled");
     await renderPage();
 
     const confirmedBadge = screen.getByText("confirmed");
@@ -100,9 +96,9 @@ describe("OrdersPage", () => {
   });
 
   it("shows the total order count in the header (singular vs plural)", async () => {
-    const userId = createUser("alice");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
-    insertOrder(userId, 1000);
+    await insertOrder(userId, 1000);
     await renderPage();
     expect(screen.getByText("1 order")).toBeInTheDocument();
   });

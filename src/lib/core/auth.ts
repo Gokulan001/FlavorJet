@@ -1,60 +1,60 @@
 // ── Auth domain core ─────────────────────────────────────────────────────────
-// Framework-agnostic auth: no next/headers, no cookies, no Lucia cookie helpers.
-// Sessions are written to the SAME `sessions` table the web app reads via
-// src/lib/auth.ts (id = random token, expires_at = unix SECONDS) — so a session
-// created here is valid for the web app and vice versa.
+// Framework-agnostic auth: no next/headers, no cookies. Sessions live in the
+// `flavorjet.sessions` table (id = random token). The web app (src/lib/auth.ts) and
+// the MCP server both use this module, so a session created in one is valid in the other.
 //
 // The MCP server uses this to log in (username + password) and to resolve a
 // session id back to a userId on every authenticated tool call.
 
 import crypto from "node:crypto";
-import { db, sqlite } from "@/db";
-import { users } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq, gt, lt } from "drizzle-orm";
+import { db } from "@/db";
+import { sessions, users } from "@/db/schema";
 import { verifyPassword } from "@/lib/hash";
 
-const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days (matches Lucia default)
-
-function nowSeconds() {
-  return Math.floor(Date.now() / 1000);
-}
+export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
 export type LoginResult =
   | { userId: number; sessionId: string; username: string }
   | { error: "invalid_credentials" };
 
+/** Create a session row for a user. Also clears that user's expired sessions. */
+export async function createSession(userId: number): Promise<{ sessionId: string; expiresAt: Date }> {
+  const sessionId = crypto.randomBytes(20).toString("hex"); // 40-char token
+  const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+
+  await db.delete(sessions).where(and(eq(sessions.userId, userId), lt(sessions.expiresAt, new Date())));
+  await db.insert(sessions).values({ id: sessionId, userId, expiresAt });
+
+  return { sessionId, expiresAt };
+}
+
 /** Verify username + password and create a session row. */
-export function loginWithPassword(username: string, password: string): LoginResult {
-  const user = db.select().from(users).where(eq(users.username, username)).get();
+export async function loginWithPassword(username: string, password: string): Promise<LoginResult> {
+  const [user] = await db.select().from(users).where(eq(users.username, username)).limit(1);
   if (!user) return { error: "invalid_credentials" };
 
   if (!verifyPassword(user.password, password)) return { error: "invalid_credentials" };
 
-  const sessionId = crypto.randomBytes(20).toString("hex"); // 40-char token
-  const expiresAt = nowSeconds() + SESSION_TTL_SECONDS;
-  sqlite
-    .prepare("INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)")
-    .run(sessionId, user.id, expiresAt);
-
+  const { sessionId } = await createSession(user.id);
   return { userId: user.id, sessionId, username: user.username };
 }
 
-/** Resolve a session id to a userId, honouring expiry. Returns null if invalid. */
-export function validateSessionId(sessionId: string): { userId: number; username: string } | null {
-  const row = sqlite
-    .prepare(
-      `SELECT s.user_id as userId, s.expires_at as expiresAt, u.username as username
-       FROM sessions s JOIN users u ON u.id = s.user_id
-       WHERE s.id = ?`,
-    )
-    .get(sessionId) as { userId: number; expiresAt: number; username: string } | undefined;
+/** Resolve a session id to its user, honouring expiry. Returns null if invalid. */
+export async function validateSessionId(
+  sessionId: string,
+): Promise<{ userId: number; username: string; profilePicture: string | null } | null> {
+  const [row] = await db
+    .select({ userId: users.id, username: users.username, profilePicture: users.profilePicture })
+    .from(sessions)
+    .innerJoin(users, eq(users.id, sessions.userId))
+    .where(and(eq(sessions.id, sessionId), gt(sessions.expiresAt, new Date())))
+    .limit(1);
 
-  if (!row) return null;
-  if (row.expiresAt < nowSeconds()) return null;
-  return { userId: row.userId, username: row.username };
+  return row ?? null;
 }
 
 /** Invalidate a session (logout). */
-export function logoutSession(sessionId: string): void {
-  sqlite.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
+export async function logoutSession(sessionId: string): Promise<void> {
+  await db.delete(sessions).where(eq(sessions.id, sessionId));
 }

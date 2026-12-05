@@ -13,16 +13,16 @@ vi.mock("next/cache", () => ({
 
 vi.mock("@/db", async () => {
   const m = await import("@/test/db");
-  return { sqlite: m.getTestSqlite(), db: m.getTestDb() };
+  return { db: await m.getTestDb() };
 });
 
-// Stub PlaceOrderButton — it's exercised by its own component test
+// Stub PlaceOrderButton, it is exercised by its own component test
 vi.mock("@/components/cart/PlaceOrderButton", () => ({
   default: () => <button data-testid="place-order-stub">Place Order</button>,
 }));
 
 const { default: CheckoutPage } = await import("./page");
-const { resetTestDb, getTestSqlite, seedHomepageFixtures, seedMenuItemWithModifiers } =
+const { resetTestDb, queryOne, seedHomepageFixtures, seedMenuItemWithModifiers } =
   await import("@/test/db");
 const { clearMockHeadersAndCookies } = await import("@/test/mocks/next-headers");
 const { RedirectError, redirectCalls, clearRedirects } = await import(
@@ -31,14 +31,12 @@ const { RedirectError, redirectCalls, clearRedirects } = await import(
 const { addToCart, saveUserAddress } = await import("@/actions/cart-actions");
 const { createAuthSession } = await import("@/lib/auth");
 
-function createUser(username: string): number {
-  return (
-    getTestSqlite()
-      .prepare(
-        "INSERT INTO users (username, email, password) VALUES (?, ?, ?) RETURNING id",
-      )
-      .get(username, `${username}@test.com`, "hash:salt") as { id: number }
-  ).id;
+async function createUser(username: string): Promise<number> {
+  const row = await queryOne<{ id: number }>(
+    "INSERT INTO users (username, email, password) VALUES (?, ?, ?) RETURNING id",
+    [username, `${username}@test.com`, "hash:salt"],
+  );
+  return row!.id;
 }
 
 async function renderPage() {
@@ -46,8 +44,8 @@ async function renderPage() {
   return render(elem as React.ReactElement);
 }
 
-beforeEach(() => {
-  resetTestDb();
+beforeEach(async () => {
+  await resetTestDb();
   clearMockHeadersAndCookies();
   clearRedirects();
 });
@@ -59,16 +57,16 @@ describe("CheckoutPage", () => {
   });
 
   it("redirects to /cart when authenticated but cart is empty", async () => {
-    const userId = createUser("alice");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
     await expect(CheckoutPage()).rejects.toBeInstanceOf(RedirectError);
     expect(redirectCalls).toContain("/cart");
   });
 
   it("renders the order summary and stubbed PlaceOrderButton when cart has items", async () => {
-    const { categoryIds } = seedHomepageFixtures();
-    const { itemId } = seedMenuItemWithModifiers(categoryIds[0], "Pizza");
-    const userId = createUser("alice");
+    const { categoryIds } = await seedHomepageFixtures();
+    const { itemId } = await seedMenuItemWithModifiers(categoryIds[0], "Pizza");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
     await addToCart(itemId, 2);
 
@@ -83,9 +81,9 @@ describe("CheckoutPage", () => {
   });
 
   it("prefills AddressForm fields when getUserAddress returns saved values", async () => {
-    const { categoryIds } = seedHomepageFixtures();
-    const { itemId } = seedMenuItemWithModifiers(categoryIds[0], "X");
-    const userId = createUser("alice");
+    const { categoryIds } = await seedHomepageFixtures();
+    const { itemId } = await seedMenuItemWithModifiers(categoryIds[0], "X");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
     await addToCart(itemId, 1);
     await saveUserAddress({
@@ -106,9 +104,9 @@ describe("CheckoutPage", () => {
   });
 
   it("AddressForm inputs are empty when no saved address exists", async () => {
-    const { categoryIds } = seedHomepageFixtures();
-    const { itemId } = seedMenuItemWithModifiers(categoryIds[0], "X");
-    const userId = createUser("alice");
+    const { categoryIds } = await seedHomepageFixtures();
+    const { itemId } = await seedMenuItemWithModifiers(categoryIds[0], "X");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
     await addToCart(itemId, 1);
 
@@ -119,10 +117,10 @@ describe("CheckoutPage", () => {
   });
 
   it("'Your Order (N items)' label matches the cart row count", async () => {
-    const { categoryIds } = seedHomepageFixtures();
-    const a = seedMenuItemWithModifiers(categoryIds[0], "A");
-    const b = seedMenuItemWithModifiers(categoryIds[0], "B");
-    const userId = createUser("alice");
+    const { categoryIds } = await seedHomepageFixtures();
+    const a = await seedMenuItemWithModifiers(categoryIds[0], "A");
+    const b = await seedMenuItemWithModifiers(categoryIds[0], "B");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
     await addToCart(a.itemId, 1);
     await addToCart(b.itemId, 1);

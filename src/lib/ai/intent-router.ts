@@ -18,6 +18,9 @@ const CHITCHAT_RE = /^(hi|hey|hello|thanks|thank you|bye|goodbye|ok|okay|yes|no|
 // Very distinct phrases — safe to regex-detect
 const REORDER_RE = /\b(reorder|my usual|last order|same as before|order again|previous order)\b/i;
 
+// Asking about past orders. Checked after the cart patterns, so "clear my orders" stays a cart action.
+const ORDER_HISTORY_RE = /\b(order history|(my|recent|past|previous) orders|what did i (order|get))\b/i;
+
 // Cart modification verbs — distinct enough to route safely
 const CART_RE = /\b(remove|delete|clear)\b.{0,30}\b(cart|basket|order)\b|\b(my cart|view cart|show cart|cart items|what('?s| is) in my cart)\b/i;
 
@@ -25,7 +28,7 @@ const CART_RE = /\b(remove|delete|clear)\b.{0,30}\b(cart|basket|order)\b|\b(my c
 const ADD_TO_CART_RE = /\b(add|put)\b.{0,60}\b(to|in|into)\b.{0,15}\b(cart|basket)\b/i;
 
 // Restaurant operational info — very distinct keywords
-const INFO_RE = /\b(hours?|open(ing)?|clos(e[ds]?|ing)|location|deliver[ys]?|phone|contact|address|where are you|when .{0,10}open)\b/i;
+const INFO_RE = /\b(hours?|open(ing)?|clos(e[ds]?|ing)|location|deliver[ys]?|phone|contact|address|where are you|when .{0,10}open|promotions?|promos?|deals?|discounts?|coupons?)\b/i;
 
 // Clear ordering intent: number + food, or explicit "I want/need/order" verbs
 // Intentionally excludes "add" alone (too broad — "add variety", "add some")
@@ -54,6 +57,7 @@ export function detectIntent(message: string, hasImage?: boolean): IntentType {
   if (REORDER_RE.test(trimmed)) return "reorder";
   if (ADD_TO_CART_RE.test(trimmed)) return "direct_order";
   if (CART_RE.test(trimmed)) return "cart_action";
+  if (ORDER_HISTORY_RE.test(trimmed)) return "reorder";
   if (INFO_RE.test(trimmed)) return "info";
 
   // Clear order signal → ordering tools

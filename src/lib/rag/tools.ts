@@ -16,50 +16,29 @@ import {
 } from "@/lib/supabase/queries/restaurant";
 import { formatPrice } from "@/lib/utils";
 import { db } from "@/db";
-import { menuItems, modifierGroups, modifiers, orderItems } from "@/db/schema";
-import { and, eq } from "drizzle-orm";
+import { orderItems } from "@/db/schema";
+import { menuItems, modifierGroups, modifiers } from "@/db/menu-schema";
+import { and, eq, inArray } from "drizzle-orm";
+import { resolveItemBySlug } from "@/lib/core/menu";
 import { addToCart, removeFromCartBySlug, getOrders } from "@/actions/cart-actions";
 import type { PriceFilter } from "./search";
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-function getSqliteItemBySlug(slug: string) {
-  return db
-    .select({ id: menuItems.id, name: menuItems.name, slug: menuItems.slug })
+// Which of these items have customization options. One query for the whole result list.
+async function getSlugsWithModifiers(slugs: string[]): Promise<Set<string>> {
+  if (slugs.length === 0) return new Set();
+  const rows = await db
+    .selectDistinct({ slug: menuItems.slug })
     .from(menuItems)
-    .where(eq(menuItems.slug, slug))
-    .get();
+    .innerJoin(modifierGroups, eq(modifierGroups.menuItemId, menuItems.id))
+    .where(inArray(menuItems.slug, slugs));
+  return new Set(rows.map((r) => r.slug));
 }
 
-// Fuzzy fallback: if exact slug fails, try partial match (e.g. "salad" → "greek-salad")
-function getSqliteItemBySlugFuzzy(slug: string) {
-  const exact = getSqliteItemBySlug(slug);
-  if (exact) return exact;
-
-  const normalized = slug.toLowerCase().replace(/\s+/g, "-");
-  const exactNorm = getSqliteItemBySlug(normalized);
-  if (exactNorm) return exactNorm;
-
-  // Partial match — only return if exactly one item matches (avoid ambiguity)
-  const all = db
-    .select({ id: menuItems.id, name: menuItems.name, slug: menuItems.slug })
-    .from(menuItems)
-    .all();
-  const matches = all.filter(
-    (item) => item.slug.includes(normalized) || normalized.includes(item.slug)
-  );
-  return matches.length === 1 ? matches[0] : null;
-}
-
-function getItemDisplayExtras(slug: string): { hasModifiers: boolean } {
-  const sqliteItem = getSqliteItemBySlug(slug);
-  if (!sqliteItem) return { hasModifiers: false };
-  const mods = db
-    .select({ id: modifierGroups.id })
-    .from(modifierGroups)
-    .where(eq(modifierGroups.menuItemId, sqliteItem.id))
-    .all();
-  return { hasModifiers: mods.length > 0 };
+async function toMinimalItems(results: MenuItemResult[]) {
+  const withModifiers = await getSlugsWithModifiers(results.map((r) => r.slug));
+  return results.map((r) => toMinimalItem(r, { hasModifiers: withModifiers.has(r.slug) }));
 }
 
 function toMinimalItem(item: MenuItemResult, extras: { hasModifiers: boolean }) {
@@ -114,7 +93,7 @@ export function createRAGTools() {
         results = results.slice(0, limit);
 
         if (results.length === 0) return { found: false, message: "No items match that search." };
-        const items = results.map((r) => toMinimalItem(r, getItemDisplayExtras(r.slug)));
+        const items = await toMinimalItems(results);
         return { found: true, items };
       },
     }),
@@ -129,7 +108,7 @@ export function createRAGTools() {
         console.log(`[get_items_by_name] "${name}"`);
         const results = await getItemsByName(name);
         if (results.length === 0) return { found: false, message: `No items matching "${name}".` };
-        const items = results.map((r) => toMinimalItem(r, getItemDisplayExtras(r.slug)));
+        const items = await toMinimalItems(results);
         return { found: true, items };
       },
     }),
@@ -167,7 +146,7 @@ export function createRAGTools() {
         }
 
         if (rawItems.length === 0) return { found: false, message: `No items in "${normalized}". Available: ${MENU_CATEGORY_SLUGS.join(", ")}` };
-        const items = rawItems.map((r) => toMinimalItem(r, getItemDisplayExtras(r.slug)));
+        const items = await toMinimalItems(rawItems);
         return { found: true, category: normalized, items };
       },
     }),
@@ -181,12 +160,12 @@ export function createRAGTools() {
       execute: async ({ limit }) => {
         console.log(`[get_popular_items] limit:${limit}`);
         const rawItems = await getPopularItemsFromSupabase(limit);
-        const items = rawItems.map((r) => toMinimalItem(r, getItemDisplayExtras(r.slug)));
+        const items = await toMinimalItems(rawItems);
         return { items };
       },
     }),
 
-    // 5. Modifiers — minimal (SQLite)
+    // 5. Modifiers, minimal (database)
     get_modifiers: tool({
       description: "Get customization options for an item.",
       inputSchema: z.object({
@@ -194,48 +173,45 @@ export function createRAGTools() {
       }),
       execute: async ({ itemSlug }) => {
         console.log(`[get_modifiers] "${itemSlug}"`);
-        const sqliteItem = getSqliteItemBySlugFuzzy(itemSlug);
-        if (!sqliteItem) return { hasModifiers: false, message: "Item not found." };
+        const menuItem = await resolveItemBySlug(itemSlug);
+        if (!menuItem) return { hasModifiers: false, message: "Item not found." };
 
-        const groups = db
+        const groups = await db
           .select({
             id: modifierGroups.id,
             name: modifierGroups.name,
             required: modifierGroups.required,
           })
           .from(modifierGroups)
-          .where(eq(modifierGroups.menuItemId, sqliteItem.id))
-          .all();
+          .where(eq(modifierGroups.menuItemId, menuItem.id))
+          .orderBy(modifierGroups.id);
 
         if (groups.length === 0) return { hasModifiers: false, message: "No customization options." };
 
         const itemInfo = await getItemBySlug(itemSlug);
 
-        const minimalGroups = groups.map((g) => {
-          const optCount = db
-            .select({ id: modifiers.id })
-            .from(modifiers)
-            .where(eq(modifiers.modifierGroupId, g.id))
-            .all().length;
+        const options = await db
+          .select({ groupId: modifiers.modifierGroupId })
+          .from(modifiers)
+          .where(inArray(modifiers.modifierGroupId, groups.map((g) => g.id)));
 
-          return {
-            id: g.id,
-            name: g.name,
-            required: Boolean(g.required),
-            maxSelections: optCount,
-          };
-        });
+        const minimalGroups = groups.map((g) => ({
+          id: g.id,
+          name: g.name,
+          required: Boolean(g.required),
+          maxSelections: options.filter((o) => o.groupId === g.id).length,
+        }));
 
         return {
           hasModifiers: true,
-          itemName: itemInfo?.name || sqliteItem.name,
+          itemName: itemInfo?.name || menuItem.name,
           basePrice: itemInfo?.price || "",
           groups: minimalGroups,
         };
       },
     }),
 
-    // 6. Add to cart (SQLite)
+    // 6. Add to cart (database)
     add_to_cart: tool({
       description: "Add items to cart by slug and quantity.",
       inputSchema: z.object({
@@ -256,32 +232,31 @@ export function createRAGTools() {
         const needsModifiers: { slug: string; name: string }[] = [];
 
         for (const item of items) {
-          const sqliteItem = getSqliteItemBySlugFuzzy(item.slug);
-          if (!sqliteItem) {
+          const menuItem = await resolveItemBySlug(item.slug);
+          if (!menuItem) {
             results.push({ name: item.slug, slug: item.slug, success: false, error: "Item not found" });
             continue;
           }
 
           // No modifiers provided — check for required groups before adding
           if (!item.modifierIds || item.modifierIds.length === 0) {
-            const requiredGroups = db
+            const requiredGroups = await db
               .select({ id: modifierGroups.id })
               .from(modifierGroups)
-              .where(and(eq(modifierGroups.menuItemId, sqliteItem.id), eq(modifierGroups.required, true)))
-              .all();
+              .where(and(eq(modifierGroups.menuItemId, menuItem.id), eq(modifierGroups.required, true)));
 
             if (requiredGroups.length > 0) {
               // Let frontend open modifier tray for this item
-              needsModifiers.push({ slug: sqliteItem.slug, name: sqliteItem.name });
+              needsModifiers.push({ slug: menuItem.slug, name: menuItem.name });
               continue;
             }
           }
 
-          const result = await addToCart(sqliteItem.id, item.quantity, item.modifierIds || []);
+          const result = await addToCart(menuItem.id, item.quantity, item.modifierIds || []);
           if (result && "error" in result) {
-            results.push({ name: sqliteItem.name, slug: item.slug, success: false, error: result.error });
+            results.push({ name: menuItem.name, slug: item.slug, success: false, error: result.error });
           } else {
-            results.push({ name: sqliteItem.name, slug: item.slug, success: true });
+            results.push({ name: menuItem.name, slug: item.slug, success: true });
           }
         }
 
@@ -338,7 +313,7 @@ export function createRAGTools() {
       },
     }),
 
-    // 9. Order history — minimal (SQLite)
+    // 9. Order history, minimal (database)
     get_order_history: tool({
       description: "Get user's past orders for reorder.",
       inputSchema: z.object({
@@ -349,27 +324,26 @@ export function createRAGTools() {
         const allOrders = await getOrders();
         if (allOrders.length === 0) return { found: false, message: "No order history found." };
 
-        const orders = allOrders.slice(0, limit).map((o) => {
-          const items = db
-            .select({ name: orderItems.itemName, qty: orderItems.quantity })
-            .from(orderItems)
-            .where(eq(orderItems.orderId, o.id))
-            .all();
+        const recent = allOrders.slice(0, limit);
+        const itemRows = await db
+          .select({ orderId: orderItems.orderId, name: orderItems.itemName, qty: orderItems.quantity })
+          .from(orderItems)
+          .where(inArray(orderItems.orderId, recent.map((o) => o.id)))
+          .orderBy(orderItems.id);
 
-          return {
-            id: o.id,
-            date: o.createdAt,
-            total: formatPrice(o.total),
-            status: o.status,
-            items,
-          };
-        });
+        const orders = recent.map((o) => ({
+          id: o.id,
+          date: o.createdAt,
+          total: formatPrice(o.total),
+          status: o.status,
+          items: itemRows.filter((row) => row.orderId === o.id).map(({ name, qty }) => ({ name, qty })),
+        }));
 
         return { found: true, orders };
       },
     }),
 
-    // 10. Remove from cart by slug (SQLite)
+    // 10. Remove from cart by slug (database)
     remove_from_cart: tool({
       description: "Remove an item from the cart by its slug.",
       inputSchema: z.object({

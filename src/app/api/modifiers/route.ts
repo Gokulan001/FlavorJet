@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { menuItems, modifierGroups, modifiers } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { menuItems, modifierGroups, modifiers } from "@/db/menu-schema";
+import { eq, inArray } from "drizzle-orm";
 import { formatPrice } from "@/lib/utils";
 
 export async function GET(req: NextRequest) {
@@ -11,21 +11,21 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const item = db
+    const [item] = await db
       .select({ id: menuItems.id, name: menuItems.name, price: menuItems.price })
       .from(menuItems)
       .where(eq(menuItems.slug, slug))
-      .get();
+      .limit(1);
 
     if (!item) {
       return NextResponse.json({ error: "Item not found" }, { status: 404 });
     }
 
-    const groups = db
+    const groups = await db
       .select()
       .from(modifierGroups)
       .where(eq(modifierGroups.menuItemId, item.id))
-      .all();
+      .orderBy(modifierGroups.id);
 
     if (groups.length === 0) {
       return NextResponse.json({
@@ -38,13 +38,14 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    const result = groups.map((g) => {
-      const opts = db
-        .select()
-        .from(modifiers)
-        .where(eq(modifiers.modifierGroupId, g.id))
-        .all();
+    const allOptions = await db
+      .select()
+      .from(modifiers)
+      .where(inArray(modifiers.modifierGroupId, groups.map((g) => g.id)))
+      .orderBy(modifiers.id);
 
+    const result = groups.map((g) => {
+      const opts = allOptions.filter((o) => o.modifierGroupId === g.id);
       return {
         id: g.id,
         name: g.name,
@@ -55,7 +56,9 @@ export async function GET(req: NextRequest) {
           id: o.id,
           name: o.name,
           priceDelta: o.priceAdjustment,
-          priceDisplay: o.priceAdjustment === 0 ? "Free" : `+${formatPrice(o.priceAdjustment)}`,
+          priceDisplay: o.priceAdjustment === 0
+            ? "Free"
+            : `${o.priceAdjustment < 0 ? "-" : "+"}${formatPrice(Math.abs(o.priceAdjustment))}`,
         })),
       };
     });

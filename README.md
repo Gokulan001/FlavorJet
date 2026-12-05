@@ -88,7 +88,7 @@ flowchart TD
     Tools --> Embed[Gemini Embeddings]
     Embed --> Pine[(Pinecone)]
     Pine --> Supa[(Supabase)]
-    Tools --> SQLite[(SQLite / Drizzle)]
+    Tools --> PG[(Supabase Postgres / Drizzle)]
 
     STT --> EL[ElevenLabs]
     TTS --> EL
@@ -100,13 +100,13 @@ flowchart TD
 
 | Layer         | Responsibility                                                                                                        |
 | ------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Middleware    | Session auth (Lucia), access-gate HMAC verification, route protection                                                 |
+| Middleware    | Session cookie check, access-gate HMAC verification, route protection                                                 |
 | API routes    | Strict Zod request schema (user/assistant roles only, size caps, magic-byte image check, sanitized prompt fields), per-IP sliding-window rate limits (chat, STT, TTS, access gate), prompt-injection input guard (English + 5 languages), reply check after streaming (false cart claims get a correction note; prompt leaks and unverified prices are logged), request ids and one JSON audit log line per chat request |
 | Intent router | Classifies user message into 10 types, selects minimal tool subset for the model call                                 |
 | Cache         | Exact-match response replay for first messages (FIFO-50, 5-min TTL), keyed by intent, language and weather band       |
 | AI provider   | Vercel AI SDK `streamText` with multi-step tool execution, message history compression                                |
 | RAG           | Embed → Pinecone vector search → Supabase enrichment, with category detection and price filtering                     |
-| Data          | SQLite (Drizzle ORM) for users, sessions, cart, orders; Supabase for menu catalog and restaurant metadata             |
+| Data          | Supabase Postgres through Drizzle ORM: users, sessions, cart and orders in the `flavorjet` schema, the menu catalog and restaurant metadata in `public` (read only from the app) |
 | Voice         | Server-proxied ElevenLabs STT/TTS with rate limits, size/type/language checks, timeout and error mapping              |
 
 ---
@@ -118,7 +118,7 @@ flowchart TD
 | **Frontend**       | Next.js 16.1.6 (App Router, Turbopack), React 19.2.3, TypeScript 5, Tailwind CSS 4, Framer Motion                      |
 | **AI and RAG**     | Vercel AI SDK 6, `@ai-sdk/google` + `@ai-sdk/anthropic` + `@ai-sdk/openai`, `@google/genai` (embeddings), Pinecone 7.1 |
 | **Voice**          | ElevenLabs Scribe v1 (STT), Turbo v2.5 (TTS), server-side proxied                                                      |
-| **Auth and Data**  | Lucia 3 (session auth), SQLite via better-sqlite3 + Drizzle ORM 0.45, Supabase (menu/restaurant catalog)               |
+| **Auth and Data**  | Own session auth (scrypt passwords, `auth_session` cookie), Supabase Postgres via node-postgres (`pg`) + Drizzle ORM 0.45 (menu, users, carts, orders) |
 | **Infrastructure** | Upstash Redis (access-gate code store), Cloudinary (image hosting), Zod (request validation)                           |
 | **MCP**            | `@modelcontextprotocol/sdk` 1.x, stdio transport, elicitation + sampling support                                      |
 | **Testing**        | Vitest 4.1 + Testing Library + happy-dom (unit/component), Playwright 1.60 (e2e)                                       |
@@ -150,6 +150,7 @@ Create `.env.local` at the project root. The app degrades gracefully — omitted
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Menu data (client)                                                       |
 | `SUPABASE_URL`                  | Menu data (server) — same bare-URL rule as above                        |
 | `SUPABASE_SERVICE_ROLE_KEY`     | Menu data (server, service role)                                         |
+| `DATABASE_URL`                  | Postgres connection for users, sessions, cart, orders and menu reads. Use the Supabase **transaction pooler** string (port `6543`), the same one locally and on Vercel |
 | `ELEVENLABS_API_KEY`            | Voice STT + TTS (optional)                                               |
 | `ELEVENLABS_VOICE_ID`           | TTS voice selection (optional, defaults to Sarah)                        |
 | `ACCESS_GATE_SECRET`            | HMAC signing for access-gate cookies (optional)                          |
@@ -164,12 +165,14 @@ Create `.env.local` at the project root. The app degrades gracefully — omitted
 
 ### Database Initialization
 
+Local and production use the same Supabase project, so there is no local database file to create or keep in sync.
+
 ```bash
-npx drizzle-kit push              # Apply Drizzle schema to local SQLite
-npx tsx src/db/seed.ts            # Seed menu items
-npm run db:sync-menu              # Copy the Supabase menu into local SQLite; run after seeding or when the Supabase menu changed (safe to re-run)
+npm run db:migrate                   # Create or update the flavorjet schema (users, sessions, cart, orders); safe to re-run
 npx tsx src/lib/rag/seed-vectors.ts  # Embed menu items into Pinecone (run once)
 ```
+
+The menu tables in the `public` schema are managed in Supabase and are only read by the app. The old local SQLite data was imported once, with a script that is no longer in the repo (see the git history if you need it). `src/db/sql/lock-down-legacy-public-tables.sql` records the row level security change applied to the older `public` tables.
 
 ### Run
 
@@ -201,7 +204,7 @@ How it works:
 
 ## Trade-offs
 
-**SQLite + Supabase split** — User data (accounts, sessions, cart, orders) lives in SQLite via Drizzle ORM for zero-latency local reads and simple single-file deployment. Supabase is the source of truth for the menu catalog and restaurant metadata, because that data is shared, rarely changes, and benefits from Supabase's row-level security and CDN-edge caching; it also feeds the AI search. SQLite keeps a copy of the catalog (plus modifiers) for the menu pages, cart and orders, and `npm run db:sync-menu` refreshes that copy. Items that appear in past orders are never deleted by the sync, they are only taken off the menu. This avoids coupling the auth/order write path to a network round-trip while keeping the read-heavy menu data in a managed service.
+**One Postgres for everything** - Users, sessions, carts and orders live in their own `flavorjet` schema in the same Supabase project as the menu, so local development and production run the same code against the same kind of database, and there is no copy of the menu to keep in sync. The app reads the menu tables but never writes them. Cart and order rows keep plain menu ids without foreign keys, so re-seeding the menu in Supabase is never blocked, and orders keep name and price snapshots. The flavorjet tables have row level security on and are not exposed through the Supabase Data API; the app reaches them over a direct pooled connection. The trade-off is a network round trip on every query instead of a local file read, which is why list pages batch their lookups into a few queries.
 
 **In-memory caches and rate limits instead of Redis:** The response cache and the rate limiter keep their state in memory (FIFO eviction, TTL expiry, idle keys swept) rather than in an external store. For a single-instance deployment this is simpler and faster; the trade-off is that state is lost on redeploy and isn't shared across instances, so limits apply per instance. Acceptable here because cache entries are short-lived (5-minute TTL) and a cache miss costs one extra model call, not data loss.
 
@@ -222,7 +225,7 @@ npm run eval:live        # Same cases against the real model (needs the API key,
 npm run eval:rerank      # Menu search with and without reranking on labelled queries (uses Pinecone rerank requests)
 ```
 
-Unit and component tests use an in-memory SQLite instance (`src/test/db.ts`) and mocked Next.js/Lucia modules. The chat route has its own test (`src/app/api/chat/route.test.ts`) that runs the real handler with a fake model and fake menu tools, so validation, the input guard, the cache, the reply check, rate limits and logging are covered without any API calls. E2E tests run against a live dev server (9 spec files covering auth, menu, cart, checkout, orders, AI page, profile, layout).
+Unit and component tests run against an in-memory Postgres (PGlite, `src/test/db.ts`) built from the real migration files, with mocked Next.js modules. The MCP server test is opt-in because it logs in and places orders on the shared database: `MCP_LIVE_TEST=1 npx vitest run packages/mcp-server`. The chat route has its own test (`src/app/api/chat/route.test.ts`) that runs the real handler with a fake model and fake menu tools, so validation, the input guard, the cache, the reply check, rate limits and logging are covered without any API calls. E2E tests run against a live dev server (9 spec files covering auth, menu, cart, checkout, orders, AI page, profile, layout).
 
 The red-team set (`src/lib/ai/redteam.cases.ts`) holds attack and normal messages. The guard currently blocks 40 of 56 attacks and none of 32 normal messages; the 16 gaps (other scripts, paraphrases, off-topic questions) are listed on purpose and are left to the system prompt and the model, which `eval:live` measures.
 
@@ -254,7 +257,7 @@ src/
 │   ├── supabase/               Client + typed query modules (menu, restaurant)
 │   └── i18n/                   Voice-mode localization strings
 ├── components/chat/            AI chat UI (30+ components)
-├── db/                         Drizzle schema (11 tables), SQLite client, seed and menu sync scripts
+├── db/                         Drizzle schema (7 app tables, flavorjet schema), read-only menu schema, Postgres client, SQL migrations, one-time data import
 ├── actions/                    Server Actions (auth, cart CRUD)
 └── proxy.ts                    Middleware: auth + gate enforcement
 

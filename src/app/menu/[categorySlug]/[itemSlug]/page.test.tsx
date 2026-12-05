@@ -11,11 +11,11 @@ vi.mock("@/components/ui/ToastProvider", () => ({
 
 vi.mock("@/db", async () => {
   const m = await import("@/test/db");
-  return { sqlite: m.getTestSqlite(), db: m.getTestDb() };
+  return { db: await m.getTestDb() };
 });
 
 const { default: ItemDetailPage } = await import("./page");
-const { resetTestDb, seedHomepageFixtures, getTestSqlite, seedMenuItemWithModifiers } =
+const { resetTestDb, seedHomepageFixtures, query, seedMenuItemWithModifiers } =
   await import("@/test/db");
 const { NotFoundError } = await import("@/test/mocks/next-navigation");
 
@@ -34,20 +34,20 @@ async function renderPage(args: {
   return render(elem as React.ReactElement);
 }
 
-beforeEach(() => {
-  resetTestDb();
+beforeEach(async () => {
+  await resetTestDb();
 });
 
 describe("ItemDetailPage", () => {
   it("renders the item name, description, and breadcrumb", async () => {
-    seedHomepageFixtures();
+    await seedHomepageFixtures();
     await renderPage({ categorySlug: "breakfast", itemSlug: "item-1" });
     expect(screen.getByRole("heading", { name: "Item 1" })).toBeInTheDocument();
     expect(screen.getByText("Description for item 1")).toBeInTheDocument();
   });
 
   it("throws NotFoundError when the category doesn't exist", async () => {
-    seedHomepageFixtures();
+    await seedHomepageFixtures();
     await expect(
       ItemDetailPage({
         params: Promise.resolve({ categorySlug: "ghost-cat", itemSlug: "item-1" }),
@@ -57,7 +57,7 @@ describe("ItemDetailPage", () => {
   });
 
   it("throws NotFoundError when the item slug doesn't exist under the category", async () => {
-    seedHomepageFixtures();
+    await seedHomepageFixtures();
     await expect(
       ItemDetailPage({
         params: Promise.resolve({ categorySlug: "breakfast", itemSlug: "ghost-item" }),
@@ -67,7 +67,7 @@ describe("ItemDetailPage", () => {
   });
 
   it("renders AddToCartButton (no modifiers) for an item without modifier groups", async () => {
-    seedHomepageFixtures();
+    await seedHomepageFixtures();
     await renderPage({ categorySlug: "breakfast", itemSlug: "item-1" });
     // AddToCartButton has button text containing "Add to Cart"
     expect(screen.getByRole("button", { name: /Add to Cart/i })).toBeInTheDocument();
@@ -76,8 +76,8 @@ describe("ItemDetailPage", () => {
   });
 
   it("renders ModifierSelector when the item has modifier groups", async () => {
-    const { categoryIds } = seedHomepageFixtures();
-    seedMenuItemWithModifiers(categoryIds[0], "Custom Pizza", [
+    const { categoryIds } = await seedHomepageFixtures();
+    await seedMenuItemWithModifiers(categoryIds[0], "Custom Pizza", [
       {
         name: "Size",
         required: true,
@@ -97,12 +97,11 @@ describe("ItemDetailPage", () => {
   });
 
   it("shows 'Currently Unavailable' state when isAvailable=false", async () => {
-    const { categoryIds } = seedHomepageFixtures();
-    getTestSqlite()
-      .prepare(
-        "INSERT INTO menu_items (category_id, name, slug, description, price, image_url, is_available) VALUES (?, ?, ?, ?, ?, ?, 0)",
-      )
-      .run(categoryIds[0], "Out of Stock", "out-of-stock", "Sold out", 1000, "/x.jpg");
+    const { categoryIds } = await seedHomepageFixtures();
+    await query(
+      "INSERT INTO menu_items (category_id, name, slug, description, price, image_url, is_available) VALUES (?, ?, ?, ?, ?, ?, false)",
+      [categoryIds[0], "Out of Stock", "out-of-stock", "Sold out", 1000, "/x.jpg"],
+    );
 
     await renderPage({ categorySlug: "breakfast", itemSlug: "out-of-stock" });
 
@@ -114,8 +113,8 @@ describe("ItemDetailPage", () => {
   });
 
   it("passes editCartItemId / quantity / modifiers to ModifierSelector via query params", async () => {
-    const { categoryIds } = seedHomepageFixtures();
-    const { modifierIds } = seedMenuItemWithModifiers(categoryIds[0], "Editable", [
+    const { categoryIds } = await seedHomepageFixtures();
+    const { modifierIds } = await seedMenuItemWithModifiers(categoryIds[0], "Editable", [
       {
         name: "Size",
         required: true,
@@ -138,7 +137,7 @@ describe("ItemDetailPage", () => {
   });
 
   it("renders related items from the same category (up to 3)", async () => {
-    seedHomepageFixtures();
+    await seedHomepageFixtures();
     await renderPage({ categorySlug: "breakfast", itemSlug: "item-1" });
     // "More from Breakfast" heading appears when related items exist
     expect(screen.getByRole("heading", { name: /More from Breakfast/ })).toBeInTheDocument();

@@ -1,30 +1,36 @@
-import Database from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
+import { Pool } from "pg";
+import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "./schema";
-import path from "path";
+import * as menuSchema from "./menu-schema";
 
-// Default to <cwd>/data/flavorjet.db; allow an absolute override so processes
-// launched outside the project root (e.g. the MCP server spawned by Claude
-// Desktop) can still locate the database.
-const dbPath = process.env.FLAVORJET_DB_PATH || path.join(process.cwd(), "data", "flavorjet.db");
+const url = process.env.DATABASE_URL;
+if (!url) throw new Error("DATABASE_URL is not set");
+
+// Do not switch this to postgres.js: it pipelines queries, and through the Supabase
+// transaction pooler (port 6543) that makes queries hang or return another query's rows.
+// node-postgres sends one query at a time per connection, which the pooler supports.
 
 // In dev mode, Next.js HMR re-evaluates modules on every change.
-// Without globalThis caching, each reload creates a NEW Database() connection,
-// and multiple connections to the same SQLite file cause write locks and hangs.
-// This pattern ensures only ONE connection exists across all HMR reloads.
-
+// Without globalThis caching, each reload would open a NEW connection pool.
+// This pattern ensures only ONE pool exists across all HMR reloads.
 const globalForDb = globalThis as unknown as {
-  _sqlite: ReturnType<typeof Database> | undefined;
+  _pgPool: Pool | undefined;
 };
 
-if (!globalForDb._sqlite) {
-  globalForDb._sqlite = new Database(dbPath);
-  globalForDb._sqlite.pragma("journal_mode = WAL");
-  globalForDb._sqlite.pragma("foreign_keys = ON");
-  globalForDb._sqlite.pragma("busy_timeout = 5000");
-  globalForDb._sqlite.pragma("synchronous = NORMAL");
+if (!globalForDb._pgPool) {
+  const pool = new Pool({
+    connectionString: url,
+    ssl: { rejectUnauthorized: false },
+    max: 3,
+    idleTimeoutMillis: 20_000,
+    connectionTimeoutMillis: 10_000,
+    query_timeout: 15_000,
+    allowExitOnIdle: true,
+  });
+  // The pooler can drop idle connections; without a handler that would crash the process
+  pool.on("error", (error) => console.error("[db] idle connection error:", error.message));
+  globalForDb._pgPool = pool;
 }
 
-export const sqlite = globalForDb._sqlite;
-export const db = drizzle(sqlite, { schema });
+export const db = drizzle(globalForDb._pgPool, { schema: { ...schema, ...menuSchema } });
 export type DB = typeof db;
