@@ -134,6 +134,16 @@ ALWAYS EXPLAIN IN CHAT TEXT WHAT YOU ARE ABOUT TO DO BEFORE SHOWING OR RUNNING A
 ## RULES
 ALWAYS before making any change, Search on the web for the newest documentation. And only implement if you are 100% sure it will work.
 
+## Menu data, search and the local database
+
+- **Source of truth**: Supabase holds the menu (categories, items, dietary flags) and the chat reads it. The website menu pages, cart, orders and recommendations read a copy in SQLite (`data/flavorjet.db`). That file is gitignored, so `git pull` does not update it.
+- **When to run `npm run db:sync-menu`** (add `-- --dry-run` to preview): only when the Supabase menu changed in a way SQLite stores (categories, item names, descriptions, prices, images, ratings, availability), and after `src/db/seed.ts` because the seed still creates an older catalog. SQLite holds no dietary flags or allergens and never reads Pinecone, so changes to those, or Pinecone-only changes, do not need it. `git pull` never updates `data/flavorjet.db` (gitignored), so a machine that has not synced since the menu changed needs one run; a fresh clone needs one run after seeding. The sync copies categories and items by slug, keeps modifiers and carts, never deletes an item that is in past orders (it marks it unavailable) and refuses an empty source.
+- **Category slugs** live in `src/lib/rag/categories.ts` and must match Supabase: burgers, pizza, pasta, salads, soups, appetizers, desserts, seafood, asian. The system prompt, the `get_category_items` tool and category detection all use that one list. Do not hard-code slugs elsewhere (`src/lib/recommendations.ts` pairings use the same slugs).
+- **Dietary flags** are true only when the description and allergens support them, otherwise false. Vegan implies vegetarian. For ambiguous dishes the typical recipe for the name decides, and any animal ingredient in it (anchovy in Caesar dressing, fish sauce in Pad Thai, meat broth in ramen) makes the dish not vegetarian. Flags live in Supabase `menu_items` and in Pinecone metadata (`is_vegetarian`, `is_vegan`, `is_gluten_free`, `is_spicy`, `allergens`, `category`, `category_id`, `name`, `price`).
+- **Changing a flag**: update Supabase and Pinecone together. Each vector is the embedding of `name: description (vegetarian, vegan, gluten-free)` made with `RETRIEVAL_DOCUMENT` and 768 dimensions (`embedBatch`), so a changed vegetarian, vegan or gluten-free flag needs the vector re-embedded and upserted. Allergen, spicy or category changes only need a metadata update. Before overwriting vectors, re-embed an unchanged item and check its cosine with the stored vector is at least 0.999.
+- **Search order**: Pinecone candidates (dietary flags go in as a metadata filter), then Supabase enrichment, then category and price filters, then `rerankItems` in `src/lib/rag/rerank.ts` (Pinecone `pinecone-rerank-v0`). `RERANK_MODEL=off` disables it and any rerank error pauses it for 10 minutes. The Pinecone Starter plan allows 500 reranks per month per model. `npm run eval:rerank` compares both orderings on labelled queries and uses 26 rerank requests per run.
+- **Limits**: the Gemini free tier allows 100 embedding requests per minute, so keep probes small and batch writes.
+
 ## code-review-graph
 
 **Repo:** [code-review-graph](https://github.com/tirth8205/code-review-graph)

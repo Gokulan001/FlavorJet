@@ -1,6 +1,6 @@
 import { Pinecone, RecordMetadata } from "@pinecone-database/pinecone";
 
-const pc = new Pinecone({
+export const pc = new Pinecone({
   apiKey: process.env.PINECONE_API_KEY!,
 });
 
@@ -20,16 +20,17 @@ const pineconeCache = new Map<string, { matches: PineconeMatch[]; ts: number }>(
 const PC_TTL = 5 * 60 * 1000; // 5 minutes
 const PC_MAX = 100;
 
-/** Hash first 8 floats + topK as cache key (fast, low collision for our use case) */
-function vectorKey(v: number[], topK: number): string {
-  return `${v.slice(0, 8).map(n => n.toFixed(4)).join(",")}:${topK}`;
+/** Hash first 8 floats + topK + filter as cache key (fast, low collision for our use case) */
+function vectorKey(v: number[], topK: number, filter?: Record<string, unknown>): string {
+  return `${v.slice(0, 8).map(n => n.toFixed(4)).join(",")}:${topK}:${filter ? JSON.stringify(filter) : ""}`;
 }
 
 export const searchSimilar = async (
   queryVector: number[],
-  topK: number = 5
+  topK: number = 5,
+  filter?: Record<string, unknown>
 ) => {
-  const key = vectorKey(queryVector, topK);
+  const key = vectorKey(queryVector, topK, filter);
 
   const cached = pineconeCache.get(key);
   if (cached && Date.now() - cached.ts < PC_TTL) {
@@ -41,6 +42,7 @@ export const searchSimilar = async (
     vector: queryVector,
     topK,
     includeMetadata: true,
+    ...(filter ? { filter } : {}),
   });
 
   const matches = response.matches.map((match) => ({

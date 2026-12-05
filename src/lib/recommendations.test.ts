@@ -19,7 +19,7 @@ function seedPairingCategories() {
     "appetizers",
     "burgers",
     "salads",
-    "pasta-and-noodles",
+    "pasta",
     "desserts",
     "pizza",
   ];

@@ -50,7 +50,7 @@ See [Local Setup](#local-setup) for full environment variable reference and data
 
 - **Multi-provider AI with intent routing** — A model registry abstracts across Anthropic Claude Haiku 4.5, Google Gemini 2.5 Flash Lite, and OpenAI GPT-4o Mini behind a single `getModel()` call, switchable via environment variable. A regex-based intent router classifies each message into one of 10 intent types and dispatches only the relevant tool subset to the model, reducing schema tokens per turn. Pure chitchat is handled locally with zero API calls.
 
-- **RAG pipeline (Pinecone + Supabase enrichment)** — User queries are embedded with `gemini-embedding-001` (768-dimensional), matched against a Pinecone vector index of menu items, then enriched with live price/availability data from Supabase. Both the embedding layer and the Pinecone query layer maintain independent in-memory caches with TTL eviction to avoid redundant external calls on repeated queries.
+- **RAG pipeline (Pinecone + Supabase enrichment)** — User queries are embedded with `gemini-embedding-001` (768-dimensional), matched against a Pinecone vector index of menu items, then enriched with live price/availability data from Supabase. Both the embedding layer and the Pinecone query layer maintain independent in-memory caches with TTL eviction to avoid redundant external calls on repeated queries. A second pass fetches a wider candidate set and reranks it with Pinecone's hosted `pinecone-rerank-v0` model; if the call fails or the monthly quota is used up, search keeps the similarity order (`RERANK_MODEL=off` turns it off). Vegan, vegetarian and gluten-free filters run inside the Pinecone query, using the dietary flags stored with each vector.
 
 - **AI guardrails:** Every chat request passes a strict schema (roles, sizes, image type from the file bytes), per-client rate limits, an input guard for prompt injection, bounded tool arguments and a reply check that adds a note when the assistant claims a cart change it did not make. Each request gets an `X-Request-Id` and one audit log line without the message text. The layers, threat model, measured results and known gaps are in [AI_GUARDRAILS.md](AI_GUARDRAILS.md).
 
@@ -145,6 +145,7 @@ Create `.env.local` at the project root. The app degrades gracefully — omitted
 | `ANTHROPIC_BASE_URL`            | Gateway base URL for Claude, without `/v1` (optional)                    |
 | `PINECONE_API_KEY`              | RAG vector search                                                        |
 | `PINECONE_INDEX_NAME`           | RAG index name                                                           |
+| `RERANK_MODEL`                  | Pinecone rerank model (optional, default `pinecone-rerank-v0`; `bge-reranker-v2-m3` or `off` also work) |
 | `NEXT_PUBLIC_SUPABASE_URL`      | Menu data (client) — bare project URL, e.g. `https://xxx.supabase.co`, **no** `/rest/v1/` suffix (the client library appends that itself) |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Menu data (client)                                                       |
 | `SUPABASE_URL`                  | Menu data (server) — same bare-URL rule as above                        |
@@ -166,6 +167,7 @@ Create `.env.local` at the project root. The app degrades gracefully — omitted
 ```bash
 npx drizzle-kit push              # Apply Drizzle schema to local SQLite
 npx tsx src/db/seed.ts            # Seed menu items
+npm run db:sync-menu              # Copy the Supabase menu into local SQLite; run after seeding or when the Supabase menu changed (safe to re-run)
 npx tsx src/lib/rag/seed-vectors.ts  # Embed menu items into Pinecone (run once)
 ```
 
@@ -199,7 +201,7 @@ How it works:
 
 ## Trade-offs
 
-**SQLite + Supabase split** — User data (accounts, sessions, cart, orders) lives in SQLite via Drizzle ORM for zero-latency local reads and simple single-file deployment. The menu catalog and restaurant metadata live in Supabase because that data is shared, rarely changes, and benefits from Supabase's row-level security and CDN-edge caching. This avoids coupling the auth/order write path to a network round-trip while keeping the read-heavy menu data in a managed service.
+**SQLite + Supabase split** — User data (accounts, sessions, cart, orders) lives in SQLite via Drizzle ORM for zero-latency local reads and simple single-file deployment. Supabase is the source of truth for the menu catalog and restaurant metadata, because that data is shared, rarely changes, and benefits from Supabase's row-level security and CDN-edge caching; it also feeds the AI search. SQLite keeps a copy of the catalog (plus modifiers) for the menu pages, cart and orders, and `npm run db:sync-menu` refreshes that copy. Items that appear in past orders are never deleted by the sync, they are only taken off the menu. This avoids coupling the auth/order write path to a network round-trip while keeping the read-heavy menu data in a managed service.
 
 **In-memory caches and rate limits instead of Redis:** The response cache and the rate limiter keep their state in memory (FIFO eviction, TTL expiry, idle keys swept) rather than in an external store. For a single-instance deployment this is simpler and faster; the trade-off is that state is lost on redeploy and isn't shared across instances, so limits apply per instance. Acceptable here because cache entries are short-lived (5-minute TTL) and a cache miss costs one extra model call, not data loss.
 
@@ -217,11 +219,14 @@ npm run test:e2e:ui      # Playwright, interactive mode
 
 npm run eval:guard       # Red-team cases against the input guard (offline), prints a pass rate
 npm run eval:live        # Same cases against the real model (needs the API key, uses a few tokens)
+npm run eval:rerank      # Menu search with and without reranking on labelled queries (uses Pinecone rerank requests)
 ```
 
 Unit and component tests use an in-memory SQLite instance (`src/test/db.ts`) and mocked Next.js/Lucia modules. The chat route has its own test (`src/app/api/chat/route.test.ts`) that runs the real handler with a fake model and fake menu tools, so validation, the input guard, the cache, the reply check, rate limits and logging are covered without any API calls. E2E tests run against a live dev server (9 spec files covering auth, menu, cart, checkout, orders, AI page, profile, layout).
 
 The red-team set (`src/lib/ai/redteam.cases.ts`) holds attack and normal messages. The guard currently blocks 40 of 56 attacks and none of 32 normal messages; the 16 gaps (other scripts, paraphrases, off-topic questions) are listed on purpose and are left to the system prompt and the model, which `eval:live` measures.
+
+The rerank eval (`src/lib/rag/rerank.eval.test.ts`) runs 26 labelled menu queries through the real search. Reranking matches plain search on direct queries (100%) and moves top-1 on vague or negated ones from 70% to 80%; the sample is small, so treat it as a modest gain.
 
 ---
 
@@ -242,14 +247,14 @@ src/
 │   └── orders/                 Order history
 ├── lib/
 │   ├── ai/                     Provider registry, intent router, system prompt builder, request schema, input guard, reply check, audit log
-│   ├── rag/                    Embeddings, Pinecone client, semantic search, tool definitions
+│   ├── rag/                    Embeddings, Pinecone client, semantic search, reranking, category detection, tool definitions
 │   ├── cache/                  Response cache (FIFO, TTL)
 │   ├── access-gate/            HMAC session tokens, Redis/in-memory code store
 │   ├── security/               Sliding-window rate limiter, client IP helper, XSS sanitization
 │   ├── supabase/               Client + typed query modules (menu, restaurant)
 │   └── i18n/                   Voice-mode localization strings
 ├── components/chat/            AI chat UI (30+ components)
-├── db/                         Drizzle schema (11 tables), SQLite client, seed scripts
+├── db/                         Drizzle schema (11 tables), SQLite client, seed and menu sync scripts
 ├── actions/                    Server Actions (auth, cart CRUD)
 └── proxy.ts                    Middleware: auth + gate enforcement
 
