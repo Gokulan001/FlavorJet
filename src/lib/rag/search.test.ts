@@ -17,7 +17,7 @@ const filterSent = () => searchSimilar.mock.calls[0][2];
 describe("semanticSearch dietary filter", () => {
   beforeEach(() => {
     searchSimilar.mockReset().mockResolvedValue([{ id: "1", score: 0.9, metadata: {} }]);
-    getMenuItemsByIds.mockReset().mockResolvedValue([{ id: 1, name: "Lentil Soup", categorySlug: "beverages", price: "$11.50" }]);
+    getMenuItemsByIds.mockReset().mockResolvedValue([{ id: 1, name: "Lentil Soup", categorySlug: "soups", price: "$11.50" }]);
   });
 
   it("sends no filter when nothing dietary is asked", async () => {

@@ -136,7 +136,7 @@ export function createRAGTools() {
 
     // 3. Category items (Supabase)
     get_category_items: tool({
-      description: `List all items in a menu category. Use exact slugs: ${MENU_CATEGORY_SLUGS.join(", ")}. Soups are in beverages.`,
+      description: `List all items in a menu category. Use exact slugs: ${MENU_CATEGORY_SLUGS.join(", ")}.`,
       inputSchema: z.object({
         categorySlug: z.string().max(60).describe(`Exact category slug: ${MENU_CATEGORY_SLUGS.join(" | ")}`),
       }),
@@ -149,8 +149,7 @@ export function createRAGTools() {
           "appetizer": "appetizers",
           "starter": "appetizers",
           "starters": "appetizers",
-          "soup": "beverages",
-          "soups": "beverages",
+          "soup": "soups",
           "dessert": "desserts",
           "burger": "burgers",
           "sea-food": "seafood",

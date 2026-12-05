@@ -3,8 +3,8 @@ import { MENU_CATEGORY_SLUGS, detectCategory } from "./categories";
 
 describe("detectCategory", () => {
   it.each([
-    ["warm soup for a cold day", "beverages"],
-    ["any clam chowder?", "beverages"],
+    ["warm soup for a cold day", "soups"],
+    ["any clam chowder?", "soups"],
     ["pizza with pineapple", "pizza"],
     ["show me the burgers", "burgers"],
     ["a chicken sandwich", "burgers"],

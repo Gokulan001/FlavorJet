@@ -1,10 +1,10 @@
-// Category slugs as stored in Supabase (soups are filed under "beverages").
+// Category slugs as stored in Supabase.
 export const MENU_CATEGORY_SLUGS = [
   "burgers",
   "pizza",
   "pasta",
   "salads",
-  "beverages",
+  "soups",
   "appetizers",
   "desserts",
   "seafood",
@@ -18,7 +18,7 @@ const CATEGORY_KEYWORDS: Record<(typeof MENU_CATEGORY_SLUGS)[number], string[]> 
   pizza: ["pizza", "pizzas", "margherita", "pepperoni", "hawaiian"],
   pasta: ["pasta", "pastas", "spaghetti", "carbonara", "fettuccine", "penne", "linguine", "risotto", "alfredo", "arrabiata", "lo mein"],
   salads: ["salad", "salads", "caesar"],
-  beverages: ["soup", "soups", "chowder", "bisque"],
+  soups: ["soup", "soups", "chowder", "bisque"],
   appetizers: ["appetizer", "appetizers", "starter", "starters", "poppers", "bruschetta", "dip", "onion rings", "spring rolls", "wings"],
   desserts: ["dessert", "desserts", "tiramisu", "cheesecake", "cupcake", "cupcakes", "creme brulee", "lava cake", "tart", "tarts", "pudding", "ice cream"],
   seafood: ["seafood", "lobster", "paella", "scampi"],
