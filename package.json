@@ -19,8 +19,7 @@
     "eval:guard": "vitest run src/lib/ai/redteam.test.ts --reporter=verbose",
     "eval:live": "tsx --env-file=.env.local scripts/redteam-live.ts",
     "eval:rerank": "RERANK_EVAL=1 node --env-file=.env.local node_modules/vitest/vitest.mjs run src/lib/rag/rerank.eval.test.ts --reporter=verbose",
-    "db:migrate": "tsx --env-file=.env.local src/db/migrate.ts",
-    "db:migrate-data": "tsx --env-file=.env.local src/db/migrate-data.ts"
+    "db:migrate": "tsx --env-file=.env.local src/db/migrate.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.46",
