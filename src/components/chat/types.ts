@@ -100,10 +100,16 @@ export interface OrderItem {
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 export function getMessageText(msg: UIMessage): string {
-  return msg.parts
+  const texts = msg.parts
     .filter((p): p is { type: "text"; text: string } => p.type === "text")
-    .map((p) => p.text)
-    .join("");
+    .map((p) => p.text);
+
+  // Text from separate steps arrives as separate parts. Keep them apart with a paragraph break,
+  // unless one side already carries the spacing.
+  return texts.reduce(
+    (out, text) => (!out || /\s$/.test(out) || /^\s/.test(text) ? out + text : `${out}\n\n${text}`),
+    "",
+  );
 }
 
 export function makeUIMessage(

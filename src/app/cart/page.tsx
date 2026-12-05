@@ -21,7 +21,7 @@ export default async function CartPage() {
   // Get recommendations based on cart categories
   const cartCategoryIds = [...new Set(cartItems.map((item) => item.categoryId))];
   const cartMenuItemIds = cartItems.map((item) => item.menuItemId);
-  const recommendations = getRecommendations(cartCategoryIds, cartMenuItemIds);
+  const recommendations = await getRecommendations(cartCategoryIds, cartMenuItemIds);
 
   return (
     <div className="min-h-screen bg-[#f8f9fa] dark:bg-[#0b1120]">
@@ -61,7 +61,7 @@ export default async function CartPage() {
           <>
             <div className="grid lg:grid-cols-3 gap-6 lg:gap-8 pb-24 lg:pb-0">
               {/* Cart Items */}
-              <div className="lg:col-span-2 space-y-4">
+              <div className="lg:col-span-2 space-y-4 min-w-0">
                 {cartItems.map((item) => (
                   <CartItemCard key={item.id} item={item} />
                 ))}

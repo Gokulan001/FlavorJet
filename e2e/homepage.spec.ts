@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 
-// E2E hits the real dev server with whatever's in data/flavorjet.db.
-// Tests rely on the dev DB having seed data (categories + menu items).
+// E2E hits the real dev server and the Supabase database from .env.local.
+// Tests rely on the Supabase menu being populated (categories + menu items).
 // If that's missing, these tests will fail with clear locator errors — that's
 // surfacing a real env issue, not a test bug.
 

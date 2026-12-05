@@ -10,7 +10,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { verifyAuthAndRefresh } from "@/lib/auth";
 import { db } from "@/db";
-import { menuItems, users } from "@/db/schema";
+import { users } from "@/db/schema";
+import { menuItems } from "@/db/menu-schema";
 import { eq } from "drizzle-orm";
 import * as cartCore from "@/lib/core/cart";
 import * as ordersCore from "@/lib/core/orders";
@@ -48,11 +49,11 @@ export async function addToCart(menuItemId: number, quantity: number = 1, modifi
 
 // ── Add to Cart by Slug (AI card quick-add) ──────────────────────────────────
 export async function addToCartBySlug(slug: string, quantity: number = 1, modifierIds: number[] = []) {
-  const item = db
+  const [item] = await db
     .select({ id: menuItems.id })
     .from(menuItems)
     .where(eq(menuItems.slug, slug))
-    .get();
+    .limit(1);
   if (!item) return { error: "item_not_found" };
   return addToCart(item.id, quantity, modifierIds);
 }
@@ -157,13 +158,13 @@ export async function saveUserAddress(address: { street: string; apartment: stri
   if (!userId) return;
 
   try {
-    db.update(users).set({
+    await db.update(users).set({
       street: address.street,
       apartment: address.apartment,
       city: address.city,
       zipCode: address.zipCode,
       phone: address.phone,
-    }).where(eq(users.id, userId)).run();
+    }).where(eq(users.id, userId));
 
     revalidatePath("/checkout");
     revalidatePath("/profile");
@@ -178,13 +179,13 @@ export async function getUserAddress() {
   if (!userId) return null;
 
   try {
-    const userData = db.select({
+    const [userData] = await db.select({
       street: users.street,
       apartment: users.apartment,
       city: users.city,
       zipCode: users.zipCode,
       phone: users.phone,
-    }).from(users).where(eq(users.id, userId)).get();
+    }).from(users).where(eq(users.id, userId)).limit(1);
 
     return userData || null;
   } catch {

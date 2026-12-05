@@ -20,9 +20,14 @@ export function createServer() {
   } | null = null;
 
   // Optional convenience: auto-login from an env token (used by Claude Desktop config later).
+  // The token is checked against the database on first use.
   const envToken = process.env.FLAVORJET_SESSION;
-  if (envToken) {
-    const v = validateSessionId(envToken);
+  let envChecked = !envToken;
+
+  async function loadEnvSession() {
+    if (envChecked || !envToken) return;
+    envChecked = true;
+    const v = await validateSessionId(envToken);
     if (v) {
       session = {
         userId: v.userId,
@@ -33,12 +38,13 @@ export function createServer() {
   }
 
   // Used by the cart/order tools. Re-checks the session on EVERY call.
-  function requireUserId(): number {
+  async function requireUserId(): Promise<number> {
+    await loadEnvSession();
     if (!session) {
       throw new Error("Not logged in — call the 'login' tool first.");
     }
 
-    const v = validateSessionId(session.sessionId);
+    const v = await validateSessionId(session.sessionId);
     if (!v) {
       session = null;
       throw new Error("Session expired — log in again.");
@@ -77,7 +83,7 @@ export function createServer() {
       inputSchema: { username: z.string().describe("Username"), password: z.string().describe("Password") },
     },
     async ({ username, password }) => {
-      const result = loginWithPassword(username, password);
+      const result = await loginWithPassword(username, password);
       if ("error" in result) {
         return { content: [{ type: "text", text: "Invalid username or password." }], isError: true };
       }
@@ -90,9 +96,12 @@ export function createServer() {
   server.registerTool(
     "whoami",
     { title: "Who am I", description: "Show the currently logged-in user.", inputSchema: {} },
-    async () => ({
-      content: [{ type: "text", text: session ? `Logged in as ${session.username} (id ${session.userId}).` : "Not logged in." }],
-    }),
+    async () => {
+      await loadEnvSession();
+      return {
+        content: [{ type: "text", text: session ? `Logged in as ${session.username} (id ${session.userId}).` : "Not logged in." }],
+      };
+    },
   );
 
 
@@ -100,11 +109,12 @@ export function createServer() {
     "logout",
     { title: "Log out", description: "Log out the current user — clears the session so cart/order tools require login again.", inputSchema: {} },
     async () => {
+      await loadEnvSession();
       if (!session) {
         return { content: [{ type: "text", text: "You're not logged in." }] };
       }
       const who = session.username;
-      logoutSession(session.sessionId); // delete the DB session row so the token can't be reused
+      await logoutSession(session.sessionId); // delete the DB session row so the token can't be reused
       session = null; // clear the in-memory session for this process
       return { content: [{ type: "text", text: `Logged out ${who}.` }] };
     },
@@ -125,7 +135,7 @@ export function createServer() {
       },
     },
     async ({ name }) => {
-      const items = menu.findItemsByName(name, 6);
+      const items = await menu.findItemsByName(name, 6);
       const text =
         items.length === 0
           ? `No items match "${name}".`
@@ -148,7 +158,7 @@ export function createServer() {
       },
     },
     async ({ categorySlug }) => {
-      const items = menu.getCategoryItemsLocal(categorySlug);
+      const items = await menu.listCategoryItems(categorySlug);
       const text =
         items.length === 0
           ? `No items in "${categorySlug}".`
@@ -164,7 +174,7 @@ export function createServer() {
     "flavorjet://menu/categories",           // the URI clients address
     { title: "Menu Categories", description: "All FlavorJet categories.", mimeType: "application/json" },
     async (uri) => ({
-      contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(menu.getCategoriesLocal(), null, 2) }],
+      contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(await menu.listCategories(), null, 2) }],
     }),
   );
 
@@ -175,7 +185,7 @@ export function createServer() {
     new ResourceTemplate("flavorjet://menu/item/{slug}", { list: undefined }), // {slug} is a variable
     { title: "Menu Item", description: "A single menu item by slug.", mimeType: "application/json" },
     async (uri, { slug }) => {
-      const item = menu.getItemLocal(String(slug));
+      const item = await menu.getItemDetails(String(slug));
       return {
         contents: [{
           uri: uri.href,
@@ -225,9 +235,9 @@ export function createServer() {
       },
     },
     async ({ slug, quantity, modifierIds }) => {
-      const userId = requireUserId();
+      const userId = await requireUserId();
 
-      const item = menu.getLocalItemBySlug(slug);
+      const item = await menu.resolveItemBySlug(slug);
       if (!item) {
         return { content: [{ type: "text", text: `No item "${slug}".` }], isError: true };
       }
@@ -253,7 +263,7 @@ export function createServer() {
       },
     },
     async ({ slug, quantity }) => {
-      const userId = requireUserId();
+      const userId = await requireUserId();
 
       const items = await cart.getCart(userId);
       const matches = items.filter((i) => i.itemSlug === slug);
@@ -298,7 +308,7 @@ export function createServer() {
       },
     },
     async () => {
-      const userId = requireUserId();
+      const userId = await requireUserId();
 
       const items = await cart.getCart(userId);
       const total = items.reduce((sum, i) => sum + i.lineTotal, 0);
@@ -342,7 +352,7 @@ export function createServer() {
       },
     },
     async ({ slug }) => {
-      const userId = requireUserId();
+      const userId = await requireUserId();
 
       const result = await cart.removeFromCartBySlug(userId, slug);
       if ("error" in result) {
@@ -375,7 +385,7 @@ export function createServer() {
       },
     },
     async ({ cartItemId, modifierIds }) => {
-      const userId = requireUserId();
+      const userId = await requireUserId();
 
       const result = await cart.updateCartItemModifiers(userId, cartItemId, modifierIds);
       if ("error" in result) {
@@ -413,7 +423,7 @@ export function createServer() {
       },
     },
     async ({ limit }) => {
-      const userId = requireUserId();
+      const userId = await requireUserId();
 
       const all = await orders.getOrders(userId);
       const sliced = all.slice(0, limit ?? 5);
@@ -464,7 +474,7 @@ export function createServer() {
       },
     },
     async ({ slug }) => {
-      const mods = menu.getModifiersForItem(slug);
+      const mods = await menu.getModifiersForItem(slug);
       if (!mods) {
         return {
           content: [{ type: "text", text: `No item "${slug}".` }],
@@ -524,7 +534,7 @@ export function createServer() {
       },
     },
     async (args) => {
-      const userId = requireUserId();
+      const userId = await requireUserId();
 
       const items = await cart.getCart(userId);
       if (items.length === 0) {
@@ -642,7 +652,7 @@ export function createServer() {
       },
     },
     async ({ orderId }) => {
-      const userId = requireUserId();
+      const userId = await requireUserId();
 
       const result = await orders.reorderFromOrder(userId, orderId);
       if ("error" in result) {
@@ -669,7 +679,7 @@ export function createServer() {
       },
     },
     async ({ preference }) => {
-      const categories = await menu.getCategoriesLocal();
+      const categories = await menu.listCategories();
       const categoryList = categories.map((c) => c.name).join(", ");
 
       const result = await server.server.createMessage({

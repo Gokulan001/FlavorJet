@@ -9,8 +9,7 @@ vi.mock("@/lib/cloudinary", () => import("@/test/mocks/cloudinary"));
 vi.mock("@/db", async () => {
   const m = await import("@/test/db");
   return {
-    sqlite: m.getTestSqlite(),
-    db: m.getTestDb(),
+    db: await m.getTestDb(),
   };
 });
 
@@ -26,8 +25,10 @@ const { redirectCalls, clearRedirects, RedirectError } = await import(
 const { uploadImage: mockUpload, resetCloudinaryMock } = await import(
   "@/test/mocks/cloudinary"
 );
-const { resetTestDb, getTestDb, getTestSqlite } = await import("@/test/db");
-const { lucia } = await import("@/lib/auth");
+const { db } = await import("@/db");
+const { resetTestDb, query } = await import("@/test/db");
+
+const SESSION_COOKIE = "auth_session";
 
 const FAKE_INITIAL = {};
 const makeFile = (size = 5) =>
@@ -66,8 +67,8 @@ function buildLoginFormData(overrides: Partial<{
   return fd;
 }
 
-beforeEach(() => {
-  resetTestDb();
+beforeEach(async () => {
+  await resetTestDb();
   clearMockHeadersAndCookies();
   clearRedirects();
   resetCloudinaryMock();
@@ -166,7 +167,7 @@ describe("signup — cloudinary failure", () => {
   it("does not insert a user when upload fails", async () => {
     mockUpload.mockRejectedValueOnce(new Error("nope"));
     await signup(FAKE_INITIAL, buildSignupFormData());
-    const rows = getTestDb().select().from(users).all();
+    const rows = await db.select().from(users);
     expect(rows).toHaveLength(0);
   });
 });
@@ -177,7 +178,7 @@ describe("signup — success path", () => {
     await expect(promise).rejects.toBeInstanceOf(RedirectError);
     expect(redirectCalls).toContain("/");
 
-    const rows = getTestDb().select().from(users).all();
+    const rows = await db.select().from(users);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       username: "logan",
@@ -185,10 +186,10 @@ describe("signup — success path", () => {
       profilePicture: "https://cdn.test/profile.jpg",
     });
 
-    const sessions = getTestSqlite().prepare("SELECT * FROM sessions").all();
+    const sessions = await query("SELECT * FROM sessions");
     expect(sessions).toHaveLength(1);
 
-    const cookie = getMockCookie(lucia.sessionCookieName);
+    const cookie = getMockCookie(SESSION_COOKIE);
     expect(cookie?.value).toBeTruthy();
   });
 
@@ -196,7 +197,7 @@ describe("signup — success path", () => {
     await signup(FAKE_INITIAL, buildSignupFormData({ password: "supersecret" })).catch(
       () => {},
     );
-    const row = getTestDb().select().from(users).where(eq(users.username, "logan")).get();
+    const [row] = await db.select().from(users).where(eq(users.username, "logan"));
     expect(row?.password).toBeTruthy();
     expect(row?.password).not.toBe("supersecret");
     expect(row?.password).toMatch(/^[0-9a-f]+:[0-9a-f]+$/);
@@ -219,7 +220,7 @@ describe("signup — duplicate username/email", () => {
 
     setMockHeader("x-forwarded-for", uniqueIp());
 
-    // Second with same username/email triggers SQLITE_CONSTRAINT_UNIQUE
+    // Second with same username/email triggers a Postgres unique violation (23505)
     const result = await signup(FAKE_INITIAL, buildSignupFormData());
     expect(result.errors?.email).toBe("Email or username already in use");
   });
@@ -266,7 +267,7 @@ describe("login — success", () => {
     setMockHeader("x-forwarded-for", uniqueIp());
 
     // Remove all sessions to ensure login creates a fresh one
-    getTestSqlite().exec("DELETE FROM sessions");
+    await query("DELETE FROM sessions");
 
     const promise = login(
       FAKE_INITIAL,
@@ -275,7 +276,7 @@ describe("login — success", () => {
     await expect(promise).rejects.toBeInstanceOf(RedirectError);
     expect(redirectCalls).toContain("/");
 
-    const sessions = getTestSqlite().prepare("SELECT * FROM sessions").all();
+    const sessions = await query("SELECT * FROM sessions");
     expect(sessions).toHaveLength(1);
   });
 
@@ -305,7 +306,7 @@ describe("logout", () => {
     await expect(logout()).rejects.toBeInstanceOf(RedirectError);
     expect(redirectCalls).toContain("/login");
 
-    const sessions = getTestSqlite().prepare("SELECT * FROM sessions").all();
+    const sessions = await query("SELECT * FROM sessions");
     expect(sessions).toHaveLength(0);
   });
 });
@@ -329,6 +330,6 @@ describe("getUserProfile", () => {
       city: null,
       zipCode: null,
     });
-    expect(profile?.createdAt).toBeTruthy();
+    expect(profile?.createdAt).toBe(new Date(profile!.createdAt).toISOString());
   });
 });

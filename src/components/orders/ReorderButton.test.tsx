@@ -29,7 +29,7 @@ describe("ReorderButton", () => {
   });
 
   it("button is disabled and shows 'Adding to Cart...' while pending", async () => {
-    let resolveAction: (() => void) | null = null;
+    let resolveAction: () => void = () => {};
     reorderMock.mockReturnValue(
       new Promise<undefined>((res) => {
         resolveAction = () => res(undefined);
@@ -44,7 +44,7 @@ describe("ReorderButton", () => {
       expect(screen.getByRole("button", { name: /Adding to Cart/i })).toBeDisabled(),
     );
 
-    resolveAction?.();
+    resolveAction();
     await waitFor(() =>
       expect(screen.getByRole("button", { name: /^Reorder$/i })).not.toBeDisabled(),
     );

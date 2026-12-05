@@ -2,7 +2,9 @@ import { describe, it, expect, vi } from "vitest";
 
 // Only the input schemas are tested here, so the data layers are mocked out.
 vi.mock("@/db", () => ({ db: {} }));
-vi.mock("@/db/schema", () => ({ menuItems: {}, modifierGroups: {}, modifiers: {}, orderItems: {} }));
+vi.mock("@/db/schema", () => ({ orderItems: {} }));
+vi.mock("@/db/menu-schema", () => ({ menuItems: {}, modifierGroups: {}, modifiers: {} }));
+vi.mock("@/lib/core/menu", () => ({ resolveItemBySlug: vi.fn() }));
 vi.mock("@/actions/cart-actions", () => ({ addToCart: vi.fn(), removeFromCartBySlug: vi.fn(), getOrders: vi.fn() }));
 vi.mock("@/lib/supabase/queries/menu", () => ({
   getCategoryItemsFromSupabase: vi.fn(),

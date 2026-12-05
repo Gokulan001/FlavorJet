@@ -27,24 +27,28 @@ export default function ChatMessages({
 }: ChatMessagesProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const followingRef = useRef(true);
+
+  // Follow new content only while the reader is at the bottom. This is decided from scroll
+  // events, because a tall reply or a row of cards arrives at once and would otherwise
+  // look "far from the bottom" by the time the effect runs.
+  const handleScroll = () => {
+    const container = containerRef.current;
+    if (!container) return;
+    followingRef.current = container.scrollHeight - container.scrollTop - container.clientHeight < 120;
+  };
 
   // Only scroll chat container internally when new message arrives, not page
   useEffect(() => {
-    if (containerRef.current && endRef.current) {
-      // Get container bounds
-      const container = containerRef.current;
-      const end = endRef.current;
-      const containerBottom = container.scrollHeight - container.clientHeight;
-
-      // Only auto-scroll if content overflows AND we're near the bottom (within 100px)
-      if (container.scrollTop > containerBottom - 100) {
-        end.scrollIntoView({ behavior: "auto", block: "nearest" });
-      }
+    // The reader just sent a message, so always show it and the reply that follows
+    if (messages[messages.length - 1]?.role === "user") followingRef.current = true;
+    if (followingRef.current) {
+      endRef.current?.scrollIntoView({ behavior: "auto", block: "nearest" });
     }
   }, [messages, isLoading]);
 
   return (
-    <div ref={containerRef} className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3 scrollbar-hide">
+    <div ref={containerRef} onScroll={handleScroll} className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3 scrollbar-hide">
       {messages.map((msg, i) => (
         <MessageBubble
           key={`${msg.id}-${i}`}

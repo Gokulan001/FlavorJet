@@ -12,7 +12,7 @@ vi.mock("next/cache", () => ({
 
 vi.mock("@/db", async () => {
   const m = await import("@/test/db");
-  return { sqlite: m.getTestSqlite(), db: m.getTestDb() };
+  return { db: await m.getTestDb() };
 });
 
 // Stub the two interactive children that have their own tests
@@ -24,21 +24,19 @@ vi.mock("@/components/orders/ReorderButton", () => ({
 }));
 
 const { default: OrderDetailPage } = await import("./page");
-const { resetTestDb, getTestSqlite, seedHomepageFixtures, seedMenuItemWithModifiers } =
+const { resetTestDb, query, queryOne, seedHomepageFixtures, seedMenuItemWithModifiers } =
   await import("@/test/db");
 const { clearMockHeadersAndCookies } = await import("@/test/mocks/next-headers");
 const { NotFoundError } = await import("@/test/mocks/next-navigation");
 const { createAuthSession } = await import("@/lib/auth");
 const { addToCart, placeOrder } = await import("@/actions/cart-actions");
 
-function createUser(username: string): number {
-  return (
-    getTestSqlite()
-      .prepare(
-        "INSERT INTO users (username, email, password) VALUES (?, ?, ?) RETURNING id",
-      )
-      .get(username, `${username}@test.com`, "hash:salt") as { id: number }
-  ).id;
+async function createUser(username: string): Promise<number> {
+  const row = await queryOne<{ id: number }>(
+    "INSERT INTO users (username, email, password) VALUES (?, ?, ?) RETURNING id",
+    [username, `${username}@test.com`, "hash:salt"],
+  );
+  return row!.id;
 }
 
 async function renderPage(orderId: string) {
@@ -54,27 +52,25 @@ async function seedAndPlaceOrder(opts: {
   phone?: string;
   tip?: number;
 }): Promise<{ orderId: number }> {
-  const { categoryIds } = seedHomepageFixtures();
+  const { categoryIds } = await seedHomepageFixtures();
   const seedResult = opts.withModifiers
-    ? seedMenuItemWithModifiers(categoryIds[0], "Pizza", [
+    ? await seedMenuItemWithModifiers(categoryIds[0], "Pizza", [
         {
           name: "Toppings",
           maxSelect: 3,
           modifiers: [{ name: "Cheese", priceAdjustment: 200 }],
         },
       ])
-    : seedMenuItemWithModifiers(categoryIds[0], "Pizza");
+    : await seedMenuItemWithModifiers(categoryIds[0], "Pizza");
 
-  const userId = createUser(opts.username);
+  const userId = await createUser(opts.username);
   await createAuthSession(userId);
   await addToCart(seedResult.itemId, 2, opts.withModifiers ? [seedResult.modifierIds[0]] : []);
 
   if (opts.withInstructions) {
-    getTestSqlite()
-      .prepare(
-        "UPDATE cart_items SET special_instructions = 'no salt' WHERE user_id = ?",
-      )
-      .run(userId);
+    await query("UPDATE cart_items SET special_instructions = 'no salt' WHERE user_id = ?", [
+      userId,
+    ]);
   }
 
   try {
@@ -82,22 +78,20 @@ async function seedAndPlaceOrder(opts: {
   } catch {
     // expected NEXT_REDIRECT
   }
-  const orderId = (
-    getTestSqlite()
-      .prepare("SELECT id FROM orders WHERE user_id = ?")
-      .get(userId) as { id: number }
-  ).id;
-  return { orderId };
+  const order = await queryOne<{ id: number }>("SELECT id FROM orders WHERE user_id = ?", [
+    userId,
+  ]);
+  return { orderId: order!.id };
 }
 
-beforeEach(() => {
-  resetTestDb();
+beforeEach(async () => {
+  await resetTestDb();
   clearMockHeadersAndCookies();
 });
 
 describe("OrderDetailPage", () => {
   it("throws NotFoundError for a non-existent orderId", async () => {
-    const userId = createUser("alice");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
     await expect(
       OrderDetailPage({ params: Promise.resolve({ orderId: "99999" }) }),
@@ -107,7 +101,7 @@ describe("OrderDetailPage", () => {
   it("throws NotFoundError when the order belongs to a different user", async () => {
     const { orderId } = await seedAndPlaceOrder({ username: "alice" });
     clearMockHeadersAndCookies();
-    const bobId = createUser("bob");
+    const bobId = await createUser("bob");
     await createAuthSession(bobId);
 
     await expect(
@@ -149,7 +143,7 @@ describe("OrderDetailPage", () => {
     const { unmount } = await renderPage(String(withTipId));
     expect(screen.getByText("Tip")).toBeInTheDocument();
     unmount();
-    resetTestDb();
+    await resetTestDb();
     clearMockHeadersAndCookies();
 
     // Order without tip
@@ -170,7 +164,7 @@ describe("OrderDetailPage", () => {
     expect(screen.getByText("1 Main St")).toBeInTheDocument();
     expect(screen.getByText("555-1234")).toBeInTheDocument();
     unmount();
-    resetTestDb();
+    await resetTestDb();
     clearMockHeadersAndCookies();
 
     // Without address

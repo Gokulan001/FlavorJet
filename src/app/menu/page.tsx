@@ -2,8 +2,8 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { db } from "@/db";
-import { categories, menuItems } from "@/db/schema";
-import { asc, eq, count } from "drizzle-orm";
+import { categories, menuItems } from "@/db/menu-schema";
+import { asc, count } from "drizzle-orm";
 
 // ISR: regenerate every 10 minutes — categories/counts are static
 export const revalidate = 600;
@@ -13,22 +13,18 @@ export const metadata = {
   description: "Browse our delicious menu categories",
 };
 
-export default function MenuPage() {
-  const allCategories = db
-    .select()
-    .from(categories)
-    .orderBy(asc(categories.displayOrder))
-    .all();
-
-  // Get item counts per category
-  const itemCounts = db
-    .select({
-      categoryId: menuItems.categoryId,
-      count: count(),
-    })
-    .from(menuItems)
-    .groupBy(menuItems.categoryId)
-    .all();
+export default async function MenuPage() {
+  const [allCategories, itemCounts] = await Promise.all([
+    db.select().from(categories).orderBy(asc(categories.displayOrder)),
+    // Item counts per category
+    db
+      .select({
+        categoryId: menuItems.categoryId,
+        count: count(),
+      })
+      .from(menuItems)
+      .groupBy(menuItems.categoryId),
+  ]);
 
   const countMap = new Map(itemCounts.map((ic) => [ic.categoryId, ic.count]));
 

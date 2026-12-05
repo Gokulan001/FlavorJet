@@ -34,11 +34,13 @@ export default function CheckoutModal({ cart, onClose, onOrderPlaced }: Checkout
 
   const selectedTip = customTip ? parseFloat(customTip) || 0 : tip;
   const tipDisplay = selectedTip > 0 ? `$${selectedTip.toFixed(2)}` : "$0.00";
+  const subtotalDollars = parseFloat((cart?.total ?? "$0.00").replace(/[^0-9.]/g, "")) || 0;
+  const totalDisplay = `$${(subtotalDollars + Math.max(selectedTip, 0)).toFixed(2)}`;
 
   const handlePlaceOrder = () => {
     setState("placing");
     startTransition(async () => {
-      const result = await placeOrderFromAI();
+      const result = await placeOrderFromAI(Math.round(Math.max(selectedTip, 0) * 100));
       if (!result || "error" in result) {
         setState("form");
         return;
@@ -166,7 +168,7 @@ export default function CheckoutModal({ cart, onClose, onOrderPlaced }: Checkout
           </div>
           <div className="mb-4 flex justify-between text-lg font-bold">
             <span>Total</span>
-            <span>{cart?.total ?? "$0.00"}</span>
+            <span>{totalDisplay}</span>
           </div>
           <button
             onClick={handlePlaceOrder}

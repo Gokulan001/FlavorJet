@@ -11,11 +11,11 @@ vi.mock("@/components/ui/ToastProvider", () => ({
 
 vi.mock("@/db", async () => {
   const m = await import("@/test/db");
-  return { sqlite: m.getTestSqlite(), db: m.getTestDb() };
+  return { db: await m.getTestDb() };
 });
 
 const { default: CategoryPage } = await import("./page");
-const { resetTestDb, seedHomepageFixtures, getTestSqlite, seedMenuItemWithModifiers } =
+const { resetTestDb, seedHomepageFixtures, query, seedMenuItemWithModifiers } =
   await import("@/test/db");
 const { NotFoundError } = await import("@/test/mocks/next-navigation");
 
@@ -24,13 +24,13 @@ async function renderPage(slug: string) {
   return render(elem as React.ReactElement);
 }
 
-beforeEach(() => {
-  resetTestDb();
+beforeEach(async () => {
+  await resetTestDb();
 });
 
 describe("CategoryPage", () => {
   it("renders the category banner and all items in that category", async () => {
-    seedHomepageFixtures();
+    await seedHomepageFixtures();
     await renderPage("breakfast");
 
     // Banner heading
@@ -40,26 +40,25 @@ describe("CategoryPage", () => {
   });
 
   it("throws NotFoundError when the category slug doesn't exist", async () => {
-    seedHomepageFixtures();
+    await seedHomepageFixtures();
     await expect(
       CategoryPage({ params: Promise.resolve({ categorySlug: "nonexistent" }) }),
     ).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it("shows 'No items in this category yet.' when category exists but has no items", async () => {
-    getTestSqlite()
-      .prepare(
-        "INSERT INTO categories (name, slug, description, image_url, display_order) VALUES (?, ?, ?, ?, ?)",
-      )
-      .run("Empty", "empty-cat", "no items here", "/img/empty.jpg", 99);
+    await query(
+      "INSERT INTO categories (name, slug, description, image_url, display_order) VALUES (?, ?, ?, ?, ?)",
+      ["Empty", "empty-cat", "no items here", "/img/empty.jpg", 99],
+    );
 
     await renderPage("empty-cat");
     expect(screen.getByText("No items in this category yet.")).toBeInTheDocument();
   });
 
   it("uses the 'Customize' link instead of QuickAddButton when an item has modifiers", async () => {
-    const { categoryIds } = seedHomepageFixtures();
-    seedMenuItemWithModifiers(categoryIds[0], "Mod Pizza", [
+    const { categoryIds } = await seedHomepageFixtures();
+    await seedMenuItemWithModifiers(categoryIds[0], "Mod Pizza", [
       {
         name: "Toppings",
         maxSelect: 3,
@@ -78,7 +77,7 @@ describe("CategoryPage", () => {
   });
 
   it("renders the 'Back to All Categories' breadcrumb link to /menu", async () => {
-    seedHomepageFixtures();
+    await seedHomepageFixtures();
     await renderPage("breakfast");
     const allCatsLinks = screen.getAllByRole("link").filter(
       (l) => l.getAttribute("href") === "/menu",

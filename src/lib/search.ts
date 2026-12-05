@@ -1,6 +1,6 @@
 import { db } from "@/db";
-import { menuItems, categories, modifierGroups } from "@/db/schema";
-import { eq, and, gte, lte, like, or, asc, desc, inArray, sql } from "drizzle-orm";
+import { menuItems, categories, modifierGroups } from "@/db/menu-schema";
+import { eq, and, gte, lte, ilike, or, asc, desc, inArray, sql } from "drizzle-orm";
 import { TrendingUp, Flame, Sparkles } from "lucide-react";
 
 // ========================
@@ -93,30 +93,29 @@ export interface SearchResult {
 // SEARCH FUNCTION
 // ========================
 
-export function searchMenuItems(params: SearchParams): {
+export async function searchMenuItems(params: SearchParams): Promise<{
   items: SearchResult[];
   total: number;
-} {
+}> {
   const conditions = [];
 
   conditions.push(eq(menuItems.isAvailable, true));
 
   if (params.query && params.query.trim()) {
-    const searchTerm = `%${params.query.trim().toLowerCase()}%`;
+    const searchTerm = `%${params.query.trim()}%`;
     conditions.push(
       or(
-        like(sql`lower(${menuItems.name})`, searchTerm),
-        like(sql`lower(${menuItems.description})`, searchTerm)
+        ilike(menuItems.name, searchTerm),
+        ilike(menuItems.description, searchTerm)
       )!
     );
   }
 
   if (params.categorySlugs && params.categorySlugs.length > 0) {
-    const matchedCategories = db
+    const matchedCategories = await db
       .select({ id: categories.id })
       .from(categories)
-      .where(inArray(categories.slug, params.categorySlugs))
-      .all();
+      .where(inArray(categories.slug, params.categorySlugs));
     const categoryIds = matchedCategories.map((c) => c.id);
     if (categoryIds.length > 0) {
       conditions.push(inArray(menuItems.categoryId, categoryIds));
@@ -133,9 +132,7 @@ export function searchMenuItems(params: SearchParams): {
   }
 
   if (params.minRating !== undefined) {
-    conditions.push(
-      gte(sql`CAST(${menuItems.rating} AS REAL)`, params.minRating)
-    );
+    conditions.push(gte(menuItems.rating, String(params.minRating)));
   }
 
   let orderBy;
@@ -151,11 +148,11 @@ export function searchMenuItems(params: SearchParams): {
       break;
     case "rating":
     default:
-      orderBy = desc(sql`CAST(${menuItems.rating} AS REAL)`);
+      orderBy = desc(menuItems.rating);
       break;
   }
 
-  const rows = db
+  const rows = await db
     .select({
       id: menuItems.id,
       name: menuItems.name,
@@ -172,22 +169,21 @@ export function searchMenuItems(params: SearchParams): {
     .from(menuItems)
     .innerJoin(categories, eq(menuItems.categoryId, categories.id))
     .where(and(...conditions))
-    .orderBy(orderBy)
-    .all();
+    .orderBy(orderBy, asc(menuItems.id));
 
-  let results: SearchResult[] = rows.map((row) => {
-    const groups = db
-      .select({ id: modifierGroups.id })
-      .from(modifierGroups)
-      .where(eq(modifierGroups.menuItemId, row.id))
-      .all();
+  const groupRows = rows.length === 0
+    ? []
+    : await db
+        .select({ menuItemId: modifierGroups.menuItemId })
+        .from(modifierGroups)
+        .where(inArray(modifierGroups.menuItemId, rows.map((row) => row.id)));
+  const itemsWithModifiers = new Set(groupRows.map((g) => g.menuItemId));
 
-    return {
-      ...row,
-      hasModifiers: groups.length > 0,
-      badge: getItemBadge(row.slug),
-    };
-  });
+  let results: SearchResult[] = rows.map((row) => ({
+    ...row,
+    hasModifiers: itemsWithModifiers.has(row.id),
+    badge: getItemBadge(row.slug),
+  }));
 
   if (params.tags && params.tags.length > 0) {
     const tagSet = new Set(params.tags);
@@ -204,22 +200,20 @@ export function searchMenuItems(params: SearchParams): {
 // HELPER QUERIES
 // ========================
 
-export function getAllCategories() {
+export async function getAllCategories() {
   return db
     .select({ id: categories.id, name: categories.name, slug: categories.slug })
     .from(categories)
-    .orderBy(asc(categories.displayOrder))
-    .all();
+    .orderBy(asc(categories.displayOrder));
 }
 
-export function getPriceRange(): { min: number; max: number } {
-  const result = db
+export async function getPriceRange(): Promise<{ min: number; max: number }> {
+  const [result] = await db
     .select({
-      min: sql<number>`MIN(${menuItems.price})`,
-      max: sql<number>`MAX(${menuItems.price})`,
+      min: sql<number>`min(${menuItems.price})::int`,
+      max: sql<number>`max(${menuItems.price})::int`,
     })
-    .from(menuItems)
-    .get();
+    .from(menuItems);
 
   return { min: result?.min ?? 0, max: result?.max ?? 10000 };
 }
