@@ -14,6 +14,7 @@ A full-stack food ordering system with a conversational AI assistant that handle
 - [Tech Stack](#tech-stack)
 - [Quick Start](#quick-start)
 - [Local Setup](#local-setup)
+- [Deploying to Vercel](#deploying-to-vercel)
 - [Access Gate](#access-gate)
 - [Trade-offs](#trade-offs)
 - [Testing](#testing)
@@ -159,6 +160,7 @@ Create `.env.local` at the project root. The app degrades gracefully — omitted
 | `CLOUDINARY_CLOUD_NAME`         | Image uploads (optional)                                                 |
 | `CLOUDINARY_API_KEY`            | Image uploads (optional)                                                 |
 | `CLOUDINARY_API_SECRET`         | Image uploads (optional)                                                 |
+| `CRON_SECRET`                   | Protects `/api/cron/keep-alive`. Only needed on Vercel, where it is sent to the cron job automatically (random string, 16 or more letters and digits) |
 | `OPENWEATHERMAP_API_KEY`        | Weather-aware recommendations (optional) — also requires the browser to grant location permission on `/order-ai`; denied/blocked permission fails silently by design, no error shown |
 
 ### Database Initialization
@@ -179,6 +181,23 @@ npm run dev       # http://localhost:3000 (Turbopack)
 npm run build     # Production build
 npm start         # Serve production build
 ```
+
+---
+
+## Deploying to Vercel
+
+The app needs no local files, so it deploys as it is. `vercel.json` sets the function region to `hnd1` (Tokyo, next to the Supabase database, because every request makes several queries) and one daily cron job. `package.json` pins Node 24.
+
+1. Import the GitHub repository in Vercel (framework Next.js, no build settings to change).
+2. Add the same variables as in `.env.local` under Settings, Environment Variables. Differences for production:
+   - `DATABASE_URL`: the Supabase transaction pooler string (port `6543`).
+   - `NEXT_PUBLIC_APP_URL`: the production origin, for example `https://flavorjet.vercel.app`.
+   - `CRON_SECRET`: a new random string. Vercel sends it as `Authorization: Bearer <value>` to the cron job.
+3. Deploy. Rotate the access code with `POST /api/access-gate/admin` once it is live.
+
+**Keep-alive cron.** Free Supabase projects are paused after a week with little activity. Once a day (`0 3 * * *`, UTC; Vercel's Hobby plan may start it any time within that hour) Vercel calls `GET /api/cron/keep-alive`. The route checks the secret, reads one row from the menu in Supabase and runs one tiny query on the Pinecone index, then answers `{"supabase":"ok","pinecone":"ok"}` (status 502 if either fails, so the failed run shows in the Vercel logs). One call covers both the site and the AI, which use the same Supabase project.
+
+The hero videos in `public/videos` are 1080p, silent and about 12 MB in total, so the project stays far below Vercel's upload limits.
 
 ---
 
