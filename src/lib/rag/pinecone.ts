@@ -13,6 +13,13 @@ export const upsertVectors = async (
   await namespace.upsert({ records });
 };
 
+// One real read, used by the keep-alive cron so the free index is not left idle.
+export const pingIndex = async () => {
+  const vector = new Array<number>(768).fill(0);
+  vector[0] = 1;
+  await namespace.query({ vector, topK: 1 });
+};
+
 // ── In-memory Pinecone results cache ────────────────────────────────────────
 // Same embedding vector → same Pinecone matches. Short TTL keeps results fresh.
 interface PineconeMatch { id: string; score: number | undefined; metadata: RecordMetadata | undefined }
