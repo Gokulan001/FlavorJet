@@ -1,13 +1,22 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Lock, Loader2 } from "lucide-react";
 
+const FALLBACK_PATH = "/order-ai";
+
+// Only paths on this site are allowed, so the redirect parameter cannot send people elsewhere.
+function safeRedirect(value: string | null): string {
+  if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) {
+    return FALLBACK_PATH;
+  }
+  return value;
+}
+
 export default function AccessGateForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTo = searchParams.get("redirect") || "/order-ai";
+  const redirectTo = safeRedirect(searchParams.get("redirect"));
 
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -28,14 +37,15 @@ export default function AccessGateForm() {
 
       if (!res.ok) {
         setError(data.error || "Something went wrong. Please try again.");
+        setIsSubmitting(false);
         return;
       }
 
-      router.push(redirectTo);
-      router.refresh();
+      // A full page load, so the new cookie is used. router.push can reuse a prefetched
+      // redirect back to /gate and leave the visitor on this page. The spinner stays until it unloads.
+      window.location.assign(redirectTo);
     } catch {
       setError("Network error. Please try again.");
-    } finally {
       setIsSubmitting(false);
     }
   }

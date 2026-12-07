@@ -1,4 +1,5 @@
-import { index, integer, pgSchema, text, timestamp } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { check, index, integer, pgSchema, text, timestamp } from "drizzle-orm/pg-core";
 
 // App data lives in its own schema, so it is never exposed through the Supabase
 // Data API. The menu tables stay in `public` and are read-only (see menu-schema.ts).
@@ -119,5 +120,18 @@ export const orderItemModifiers = flavorjet
       priceAdjustment: integer("price_adjustment").notNull(), // snapshot in cents
     },
     (t) => [index("order_item_modifiers_order_item_id_idx").on(t.orderItemId)],
+  )
+  .enableRLS();
+
+// The interview access code. One row only (id is always 1), replaced on every rotation.
+export const accessGateCode = flavorjet
+  .table(
+    "access_gate_code",
+    {
+      id: integer("id").primaryKey().default(1),
+      code: text("code").notNull(),
+      expiresAt: timestamptz("expires_at").notNull(),
+    },
+    (t) => [check("access_gate_code_single_row", sql`${t.id} = 1`)],
   )
   .enableRLS();

@@ -96,6 +96,7 @@ export async function resetTestDb() {
   await exec(
     `TRUNCATE flavorjet.order_item_modifiers, flavorjet.order_items, flavorjet.orders,
        flavorjet.cart_item_modifiers, flavorjet.cart_items, flavorjet.sessions, flavorjet.users,
+       flavorjet.access_gate_code,
        public.modifiers, public.modifier_groups, public.menu_items, public.categories
      RESTART IDENTITY CASCADE`,
   );
