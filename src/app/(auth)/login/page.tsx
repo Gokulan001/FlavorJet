@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import Image from "next/image";
 import { User, Mail, Lock, Camera, Eye, EyeOff, X, Loader2 } from "lucide-react";
 import { signup, login, type AuthFormState } from "@/actions/auth-actions";
+import { downscaleProfilePicture } from "@/lib/utils/image";
 
 const initialState: AuthFormState = {};
 
@@ -36,13 +37,15 @@ export default function LoginPage() {
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
-  const onProfilePictureSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) {
+  const onProfilePictureSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = e.target.files?.[0];
+    if (!picked) {
       setImagePreview(null);
       setSelectedFile(null);
       return;
     }
+    // The effect below puts the (possibly shrunk) file back into the form input
+    const file = await downscaleProfilePicture(picked);
     setSelectedFile(file);
     const reader = new FileReader();
     reader.onload = () => setImagePreview(reader.result as string);

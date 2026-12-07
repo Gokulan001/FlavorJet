@@ -6,20 +6,20 @@ vi.mock("next/link", () => import("@/test/mocks/next-link"));
 
 vi.mock("@/db", async () => {
   const m = await import("@/test/db");
-  return { sqlite: m.getTestSqlite(), db: m.getTestDb() };
+  return { db: await m.getTestDb() };
 });
 
 const { default: MenuPage } = await import("./page");
-const { resetTestDb, seedHomepageFixtures, getTestSqlite } = await import("@/test/db");
+const { resetTestDb, seedHomepageFixtures, query } = await import("@/test/db");
 
-beforeEach(() => {
-  resetTestDb();
+beforeEach(async () => {
+  await resetTestDb();
 });
 
 describe("MenuPage", () => {
-  it("renders all seeded categories with their item counts", () => {
-    seedHomepageFixtures();
-    render(<MenuPage />);
+  it("renders all seeded categories with their item counts", async () => {
+    await seedHomepageFixtures();
+    render(await MenuPage());
 
     // Seed has 36 items distributed across 5 categories (8 in first, 7 in others — round-robin)
     // Just verify each category name appears AND an "X items" label is present
@@ -33,23 +33,23 @@ describe("MenuPage", () => {
     expect(screen.getByText("8 items")).toBeInTheDocument();
   });
 
-  it("each category card links to /menu/{slug}", () => {
-    seedHomepageFixtures();
-    render(<MenuPage />);
+  it("each category card links to /menu/{slug}", async () => {
+    await seedHomepageFixtures();
+    render(await MenuPage());
     const breakfastLink = screen.getByText("Breakfast").closest("a");
     expect(breakfastLink?.getAttribute("href")).toBe("/menu/breakfast");
     const drinksLink = screen.getByText("Drinks").closest("a");
     expect(drinksLink?.getAttribute("href")).toBe("/menu/drinks");
   });
 
-  it("shows '0 items' for categories with no menu items", () => {
+  it("shows '0 items' for categories with no menu items", async () => {
     // Seed just categories, no items
-    const insert = getTestSqlite().prepare(
+    await query(
       "INSERT INTO categories (name, slug, description, image_url, display_order) VALUES (?, ?, ?, ?, ?)",
+      ["Empty Category", "empty", "no items", "/img/empty.jpg", 1],
     );
-    insert.run("Empty Category", "empty", "no items", "/img/empty.jpg", 1);
 
-    render(<MenuPage />);
+    render(await MenuPage());
     expect(screen.getByText("0 items")).toBeInTheDocument();
   });
 });

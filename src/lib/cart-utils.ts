@@ -6,13 +6,12 @@ import { eq, sql } from "drizzle-orm";
  * Get cart count by userId directly (no auth check).
  * Used in root layout where auth is already verified.
  */
-export function getCartCountForUser(userId: number): number {
+export async function getCartCountForUser(userId: number): Promise<number> {
   try {
-    const result = db
-      .select({ total: sql<number>`SUM(${cartItems.quantity})` })
+    const [result] = await db
+      .select({ total: sql<number>`coalesce(sum(${cartItems.quantity}), 0)::int` })
       .from(cartItems)
-      .where(eq(cartItems.userId, userId))
-      .get();
+      .where(eq(cartItems.userId, userId));
     return result?.total ?? 0;
   } catch {
     return 0;

@@ -28,7 +28,7 @@ export default async function SearchPage({ searchParams }: Props) {
   const minRating = params.minRating ? Number(params.minRating) : undefined;
   const tags = (params.tags?.split(",").filter(Boolean) || []) as BadgeType[];
 
-  const { items, total } = searchMenuItems({
+  const { items, total } = await searchMenuItems({
     query: query || undefined,
     categorySlugs: categorySlugs.length > 0 ? categorySlugs : undefined,
     minPrice,
@@ -38,8 +38,7 @@ export default async function SearchPage({ searchParams }: Props) {
     sort,
   });
 
-  const allCategories = getAllCategories();
-  const priceRange = getPriceRange();
+  const [allCategories, priceRange] = await Promise.all([getAllCategories(), getPriceRange()]);
 
   const hasFilters = query || categorySlugs.length > 0 || tags.length > 0 || minPrice || maxPrice || minRating;
 

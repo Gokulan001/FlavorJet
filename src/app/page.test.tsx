@@ -15,15 +15,37 @@ vi.mock("framer-motion", async (importOriginal) => {
 
 vi.mock("@/db", async () => {
   const m = await import("@/test/db");
-  return { sqlite: m.getTestSqlite(), db: m.getTestDb() };
+  return { db: await m.getTestDb() };
 });
+
+// The two database sections are async server components. A client render cannot await
+// them, so they are resolved after seeding and handed to the page as ready elements.
+const resolved = vi.hoisted(() => ({
+  categories: null as React.ReactNode,
+  popular: null as React.ReactNode,
+}));
+
+vi.mock("@/components/home/CategoriesSection", () => ({
+  default: () => resolved.categories,
+}));
+vi.mock("@/components/home/PopularMenuSection", () => ({
+  default: () => resolved.popular,
+}));
 
 const { default: HomePage } = await import("./page");
 const { resetTestDb, seedHomepageFixtures } = await import("@/test/db");
+const { default: CategoriesSection } = await vi.importActual<
+  typeof import("@/components/home/CategoriesSection")
+>("@/components/home/CategoriesSection");
+const { default: PopularMenuSection } = await vi.importActual<
+  typeof import("@/components/home/PopularMenuSection")
+>("@/components/home/PopularMenuSection");
 
-beforeEach(() => {
-  resetTestDb();
-  seedHomepageFixtures();
+beforeEach(async () => {
+  await resetTestDb();
+  await seedHomepageFixtures();
+  resolved.categories = await CategoriesSection();
+  resolved.popular = await PopularMenuSection();
 });
 
 describe("Home page — smoke", () => {

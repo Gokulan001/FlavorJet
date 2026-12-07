@@ -1,15 +1,23 @@
 // Automated test: connect a Client to the server over an in-memory pipe and
 // exercise the full V1 surface (tools, resources, prompts, auth gate, elicitation).
-import "./env.js"; // load .env.local + FLAVORJET_DB_PATH before importing the server
+//
+// This test logs in as the demo user and places real orders, so it runs against the
+// database in .env.local. It is opt-in so the normal test run never writes to it:
+//   npx tsx packages/mcp-server/scripts/seed-demo-user.ts   (once, creates demo / demo1234)
+//   MCP_LIVE_TEST=1 npx vitest run packages/mcp-server
+import "./env.js"; // load .env.local before importing the server
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { createServer } from "./server.js";
 
+const live = process.env.MCP_LIVE_TEST === "1";
+
 let client: Client;
 
 beforeAll(async () => {
+  if (!live) return;
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await createServer().connect(serverTransport);
 
@@ -28,10 +36,10 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await client.close();
+  await client?.close();
 });
 
-describe("flavorjet mcp server", () => {
+describe.skipIf(!live)("flavorjet mcp server", () => {
   it("exposes the expected tools", async () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toEqual(
@@ -44,7 +52,7 @@ describe("flavorjet mcp server", () => {
     expect(JSON.stringify(r)).toContain("pong");
   });
 
-  it("find_items_by_name returns pizzas from SQLite", async () => {
+  it("find_items_by_name returns pizzas from the menu", async () => {
     const r = await client.callTool({ name: "find_items_by_name", arguments: { name: "pizza" } });
     expect(JSON.stringify(r)).toContain("Pizza");
   });
@@ -79,7 +87,7 @@ describe("flavorjet mcp server", () => {
   });
 });
 
-describe("place_order checks", () => {
+describe.skipIf(!live)("place_order checks", () => {
   const deliveryArgs = { street: "1 Test St", city: "Testville", zip: "00001", phone: "5550000000" };
 
   it("refuses details that are too long and a tip above the limit", async () => {

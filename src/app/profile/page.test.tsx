@@ -13,7 +13,7 @@ vi.mock("next/cache", () => ({
 
 vi.mock("@/db", async () => {
   const m = await import("@/test/db");
-  return { sqlite: m.getTestSqlite(), db: m.getTestDb() };
+  return { db: await m.getTestDb() };
 });
 
 // Stub the client-only ProfileAddressForm (it has its own test file)
@@ -22,34 +22,26 @@ vi.mock("@/components/profile/ProfileAddressForm", () => ({
 }));
 
 const { default: ProfilePage } = await import("./page");
-const { resetTestDb, getTestSqlite } = await import("@/test/db");
+const { resetTestDb, query, queryOne } = await import("@/test/db");
 const { clearMockHeadersAndCookies } = await import("@/test/mocks/next-headers");
 const { RedirectError, redirectCalls, clearRedirects } = await import(
   "@/test/mocks/next-navigation"
 );
 const { createAuthSession } = await import("@/lib/auth");
 
-function createUser(username: string, profilePicture?: string | null): number {
-  return (
-    getTestSqlite()
-      .prepare(
-        "INSERT INTO users (username, email, password, profile_picture) VALUES (?, ?, ?, ?) RETURNING id",
-      )
-      .get(
-        username,
-        `${username}@test.com`,
-        "hash:salt",
-        profilePicture ?? null,
-      ) as { id: number }
-  ).id;
+async function createUser(username: string, profilePicture?: string | null): Promise<number> {
+  const row = await queryOne<{ id: number }>(
+    "INSERT INTO users (username, email, password, profile_picture) VALUES (?, ?, ?, ?) RETURNING id",
+    [username, `${username}@test.com`, "hash:salt", profilePicture ?? null],
+  );
+  return row!.id;
 }
 
-function insertOrder(userId: number, total: number) {
-  getTestSqlite()
-    .prepare(
-      "INSERT INTO orders (user_id, status, total, tip) VALUES (?, 'confirmed', ?, 0)",
-    )
-    .run(userId, total);
+async function insertOrder(userId: number, total: number) {
+  await query("INSERT INTO orders (user_id, status, total, tip) VALUES (?, 'confirmed', ?, 0)", [
+    userId,
+    total,
+  ]);
 }
 
 async function renderPage() {
@@ -57,8 +49,8 @@ async function renderPage() {
   return render(elem as React.ReactElement);
 }
 
-beforeEach(() => {
-  resetTestDb();
+beforeEach(async () => {
+  await resetTestDb();
   clearMockHeadersAndCookies();
   clearRedirects();
 });
@@ -70,7 +62,7 @@ describe("ProfilePage", () => {
   });
 
   it("renders username + email in the header", async () => {
-    const userId = createUser("alice");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
     await renderPage();
     expect(screen.getByRole("heading", { name: "alice" })).toBeInTheDocument();
@@ -78,7 +70,7 @@ describe("ProfilePage", () => {
   });
 
   it("renders profile picture <img> when present", async () => {
-    const userId = createUser("alice", "/img/avatar.jpg");
+    const userId = await createUser("alice", "/img/avatar.jpg");
     await createAuthSession(userId);
     await renderPage();
     const img = screen.getByAltText("alice") as HTMLImageElement;
@@ -87,27 +79,27 @@ describe("ProfilePage", () => {
   });
 
   it("falls back to the User icon when profile picture is null", async () => {
-    const userId = createUser("alice", null);
+    const userId = await createUser("alice", null);
     await createAuthSession(userId);
     await renderPage();
     expect(screen.queryByAltText("alice")).not.toBeInTheDocument();
-    // Falls back to the User icon — assert via the wrapper structure
+    // Falls back to the User icon, assert via the wrapper structure
     expect(screen.getByRole("heading", { name: "alice" })).toBeInTheDocument();
   });
 
   it("shows the empty-state 'No orders yet' when the user has no orders", async () => {
-    const userId = createUser("alice");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
     await renderPage();
     expect(screen.getByText("No orders yet")).toBeInTheDocument();
   });
 
   it("displays the order count, total spent, and average order in stats", async () => {
-    const userId = createUser("alice");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
-    insertOrder(userId, 1000);
-    insertOrder(userId, 2000);
-    insertOrder(userId, 3000);
+    await insertOrder(userId, 1000);
+    await insertOrder(userId, 2000);
+    await insertOrder(userId, 3000);
     await renderPage();
 
     expect(screen.getByText("3")).toBeInTheDocument(); // count
@@ -118,10 +110,10 @@ describe("ProfilePage", () => {
   });
 
   it("renders the recent orders list (up to 5)", async () => {
-    const userId = createUser("alice");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
     for (let i = 1; i <= 5; i++) {
-      insertOrder(userId, 1000 * i);
+      await insertOrder(userId, 1000 * i);
     }
     await renderPage();
 
@@ -131,10 +123,10 @@ describe("ProfilePage", () => {
   });
 
   it("'View All Orders' link appears when there are more than 5 orders", async () => {
-    const userId = createUser("alice");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
     for (let i = 1; i <= 6; i++) {
-      insertOrder(userId, 1000);
+      await insertOrder(userId, 1000);
     }
     await renderPage();
     const viewAllLink = screen.getByRole("link", { name: /View All Orders/i });
@@ -142,17 +134,17 @@ describe("ProfilePage", () => {
   });
 
   it("'View All Orders' link does NOT appear when there are 5 or fewer orders", async () => {
-    const userId = createUser("alice");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
     for (let i = 1; i <= 5; i++) {
-      insertOrder(userId, 1000);
+      await insertOrder(userId, 1000);
     }
     await renderPage();
     expect(screen.queryByRole("link", { name: /View All Orders/i })).not.toBeInTheDocument();
   });
 
   it("shows the avg order as '$0.00' when the user has no orders (no division by zero)", async () => {
-    const userId = createUser("alice");
+    const userId = await createUser("alice");
     await createAuthSession(userId);
     await renderPage();
     expect(screen.getAllByText("$0.00").length).toBeGreaterThanOrEqual(1);

@@ -1,14 +1,14 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { db } from "@/db";
-import { menuItems, categories } from "@/db/schema";
-import { eq, asc } from "drizzle-orm";
+import { menuItems } from "@/db/menu-schema";
+import { asc } from "drizzle-orm";
 import PopularMenuTabs from "./PopularMenuTabs";
 import ShinyText from "@/components/reactbits/ShinyText";
 
-export default function PopularMenuSection() {
+export default async function PopularMenuSection() {
   // Get items for popular display - grab from different categories
-  const allItems = db
+  const allItems = await db
     .select({
       name: menuItems.name,
       description: menuItems.description,
@@ -17,8 +17,7 @@ export default function PopularMenuSection() {
       categoryId: menuItems.categoryId,
     })
     .from(menuItems)
-    .orderBy(asc(menuItems.id))
-    .all();
+    .orderBy(asc(menuItems.id));
 
   // Split into 3 groups for tabs, limit to 12 per tab (3 full rows of 4)
   const third = Math.ceil(allItems.length / 3);

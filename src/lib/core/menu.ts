@@ -3,16 +3,15 @@
 // concerns with next/cache (unstable_cache) in src/lib/supabase/queries/*; the
 // MCP server manages its own freshness, so the core stays free of next/* imports.
 //
-// Two id spaces (same as the existing app): rich menu metadata lives in Supabase;
-// cart/order rows reference the LOCAL SQLite `menu_items.id`. Slugs are consistent
-// across both, so we browse/search via Supabase and resolve slug → SQLite id for
-// cart operations via `getLocalItemBySlug`.
+// There is one menu and one id space: the Supabase menu tables. Rich metadata reads
+// go through the Supabase client (first half of this file). Cart, order and modifier
+// reads use SQL on the same tables (second half), since they join with cart rows.
 
 import { supabaseServer } from "@/lib/supabase/server";
 import { formatPrice } from "@/lib/utils";
 import { db } from "@/db";
-import { menuItems, modifierGroups, modifiers, categories } from "@/db/schema";
-import { eq, and, like } from "drizzle-orm";
+import { menuItems, modifierGroups, modifiers, categories } from "@/db/menu-schema";
+import { eq, and, ilike, inArray } from "drizzle-orm";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 export interface MenuItemResult {
@@ -170,73 +169,89 @@ export async function getAllCategories(): Promise<CategorySummary[]> {
   return data as CategorySummary[];
 }
 
-// ── Local SQLite reads (cart resolution + modifiers) ──────────────────────────
+// SQL reads (cart resolution and modifiers)
 
-/** Name search against LOCAL SQLite (reliable, offline). Returns formatted price. */
-export function findItemsByName(query: string, limit = 6): { name: string; slug: string; price: string }[] {
+interface MenuRow {
+  id: number;
+  name: string;
+  slug: string;
+  price: number;
+  description: string;
+  rating: string;
+}
+
+const menuRowColumns = {
+  id: menuItems.id,
+  name: menuItems.name,
+  slug: menuItems.slug,
+  price: menuItems.price,
+  description: menuItems.description,
+  rating: menuItems.rating,
+};
+
+/** Find a menu row by slug: exact, then normalized, then a partial match if unambiguous. */
+async function findMenuRow(slug: string): Promise<MenuRow | null> {
+  const bySlug = async (s: string) => {
+    const [row] = await db.select(menuRowColumns).from(menuItems).where(eq(menuItems.slug, s)).limit(1);
+    return row ?? null;
+  };
+
+  const exact = await bySlug(slug);
+  if (exact) return exact;
+
+  const normalized = slug.toLowerCase().replace(/\s+/g, "-");
+  const exactNorm = await bySlug(normalized);
+  if (exactNorm) return exactNorm;
+
+  // Partial match, only if unambiguous
+  const all = await db.select(menuRowColumns).from(menuItems);
+  const matches = all.filter((item) => item.slug.includes(normalized) || normalized.includes(item.slug));
+  return matches.length === 1 ? matches[0] : null;
+}
+
+/** Name search over the menu tables. Returns formatted price. */
+export async function findItemsByName(query: string, limit = 6): Promise<{ name: string; slug: string; price: string }[]> {
   const cleaned = query.trim();
   if (!cleaned) return [];
-  const rows = db
+  const rows = await db
     .select({ name: menuItems.name, slug: menuItems.slug, price: menuItems.price })
     .from(menuItems)
-    .where(and(like(menuItems.name, `%${cleaned}%`), eq(menuItems.isAvailable, true)))
-    .limit(limit)
-    .all();
+    .where(and(ilike(menuItems.name, `%${cleaned}%`), eq(menuItems.isAvailable, true)))
+    .limit(limit);
   return rows.map((r) => ({ name: r.name, slug: r.slug, price: formatPrice(r.price) }));
 }
 
-/** All categories from LOCAL SQLite, in display order. */
-export function getCategoriesLocal(): { name: string; slug: string; description: string }[] {
+/** All categories, in display order. */
+export async function listCategories(): Promise<{ name: string; slug: string; description: string }[]> {
   return db
     .select({ name: categories.name, slug: categories.slug, description: categories.description })
     .from(categories)
-    .orderBy(categories.displayOrder)
-    .all();
+    .orderBy(categories.displayOrder);
 }
 
-/** Items in a category (by slug) from LOCAL SQLite. */
-export function getCategoryItemsLocal(categorySlug: string): { name: string; slug: string; price: string }[] {
-  const cat = db.select({ id: categories.id }).from(categories).where(eq(categories.slug, categorySlug)).get();
+/** Available items in a category (by slug). */
+export async function listCategoryItems(categorySlug: string): Promise<{ name: string; slug: string; price: string }[]> {
+  const [cat] = await db.select({ id: categories.id }).from(categories).where(eq(categories.slug, categorySlug)).limit(1);
   if (!cat) return [];
-  const rows = db
+  const rows = await db
     .select({ name: menuItems.name, slug: menuItems.slug, price: menuItems.price })
     .from(menuItems)
     .where(and(eq(menuItems.categoryId, cat.id), eq(menuItems.isAvailable, true)))
-    .orderBy(menuItems.name)
-    .all();
+    .orderBy(menuItems.name);
   return rows.map((r) => ({ name: r.name, slug: r.slug, price: formatPrice(r.price) }));
 }
 
-/** Single item detail from LOCAL SQLite (fuzzy slug). null if not found. */
-export function getItemLocal(slug: string): { name: string; slug: string; price: string; description: string; rating: string } | null {
-  const found = getLocalItemBySlug(slug);
-  if (!found) return null;
-  const row = db
-    .select({ name: menuItems.name, slug: menuItems.slug, price: menuItems.price, description: menuItems.description, rating: menuItems.rating })
-    .from(menuItems)
-    .where(eq(menuItems.id, found.id))
-    .get();
+/** Single item detail (fuzzy slug). null if not found. */
+export async function getItemDetails(slug: string): Promise<{ name: string; slug: string; price: string; description: string; rating: string } | null> {
+  const row = await findMenuRow(slug);
   if (!row) return null;
   return { name: row.name, slug: row.slug, price: formatPrice(row.price), description: row.description, rating: row.rating };
 }
 
-/** Resolve a slug to the LOCAL SQLite menu item (used for cart/order ops). Fuzzy. */
-export function getLocalItemBySlug(slug: string): { id: number; name: string; slug: string } | null {
-  const get = (s: string) =>
-    db.select({ id: menuItems.id, name: menuItems.name, slug: menuItems.slug })
-      .from(menuItems).where(eq(menuItems.slug, s)).get();
-
-  const exact = get(slug);
-  if (exact) return exact;
-
-  const normalized = slug.toLowerCase().replace(/\s+/g, "-");
-  const exactNorm = get(normalized);
-  if (exactNorm) return exactNorm;
-
-  // Partial match — only if unambiguous
-  const all = db.select({ id: menuItems.id, name: menuItems.name, slug: menuItems.slug }).from(menuItems).all();
-  const matches = all.filter((item) => item.slug.includes(normalized) || normalized.includes(item.slug));
-  return matches.length === 1 ? matches[0] : null;
+/** Resolve a slug to a menu item id (used for cart/order ops). Fuzzy. */
+export async function resolveItemBySlug(slug: string): Promise<{ id: number; name: string; slug: string } | null> {
+  const row = await findMenuRow(slug);
+  return row ? { id: row.id, name: row.name, slug: row.slug } : null;
 }
 
 export interface ModifierOption {
@@ -259,42 +274,48 @@ export interface ItemModifiers {
   groups: ModifierGroupResult[];
 }
 
-/** Full modifier groups + options for an item (from local SQLite). null if not found. */
-export function getModifiersForItem(slug: string): ItemModifiers | null {
-  const item = getLocalItemBySlug(slug);
+/** Full modifier groups + options for an item. null if not found. */
+export async function getModifiersForItem(slug: string): Promise<ItemModifiers | null> {
+  const item = await findMenuRow(slug);
   if (!item) return null;
 
-  const full = db.select({ id: menuItems.id, name: menuItems.name, price: menuItems.price, slug: menuItems.slug })
-    .from(menuItems).where(eq(menuItems.id, item.id)).get();
-  if (!full) return null;
-
-  const groups = db.select({
+  const groups = await db.select({
     id: modifierGroups.id,
     name: modifierGroups.name,
     required: modifierGroups.required,
     minSelect: modifierGroups.minSelect,
     maxSelect: modifierGroups.maxSelect,
-  }).from(modifierGroups).where(eq(modifierGroups.menuItemId, full.id)).all();
+  }).from(modifierGroups).where(eq(modifierGroups.menuItemId, item.id)).orderBy(modifierGroups.id);
+
+  const options = groups.length === 0
+    ? []
+    : await db.select({
+        id: modifiers.id,
+        groupId: modifiers.modifierGroupId,
+        name: modifiers.name,
+        priceAdjustment: modifiers.priceAdjustment,
+      }).from(modifiers).where(inArray(modifiers.modifierGroupId, groups.map((g) => g.id))).orderBy(modifiers.id);
 
   return {
-    itemName: full.name,
-    slug: full.slug,
-    basePriceCents: full.price,
+    itemName: item.name,
+    slug: item.slug,
+    basePriceCents: item.price,
     groups: groups.map((g) => ({
       id: g.id,
       name: g.name,
       required: Boolean(g.required),
       minSelect: g.minSelect,
       maxSelect: g.maxSelect,
-      options: db.select({ id: modifiers.id, name: modifiers.name, priceAdjustment: modifiers.priceAdjustment })
-        .from(modifiers).where(eq(modifiers.modifierGroupId, g.id)).all(),
+      options: options
+        .filter((o) => o.groupId === g.id)
+        .map(({ id, name, priceAdjustment }) => ({ id, name, priceAdjustment })),
     })),
   };
 }
 
 /** Required modifier groups for an item (for elicitation gating). */
-export function getRequiredGroups(slug: string): ModifierGroupResult[] {
-  const mods = getModifiersForItem(slug);
+export async function getRequiredGroups(slug: string): Promise<ModifierGroupResult[]> {
+  const mods = await getModifiersForItem(slug);
   if (!mods) return [];
   return mods.groups.filter((g) => g.required);
 }

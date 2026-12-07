@@ -3,8 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Star, ArrowLeft, Clock, Flame } from "lucide-react";
 import { db } from "@/db";
-import { categories, menuItems, modifierGroups, modifiers } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { categories, menuItems, modifierGroups, modifiers } from "@/db/menu-schema";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { formatPrice } from "@/lib/utils";
 import AddToCartButton from "@/components/menu/AddToCartButton";
 import ModifierSelector from "@/components/menu/ModifierSelector";
@@ -16,15 +16,14 @@ interface Props {
 
 export async function generateMetadata({ params }: Props) {
   const { categorySlug, itemSlug } = await params;
-  const category = db.select().from(categories).where(eq(categories.slug, categorySlug)).get();
+  const [category] = await db.select().from(categories).where(eq(categories.slug, categorySlug)).limit(1);
   if (!category) return { title: "Not Found" };
 
-  const item = db
+  const [item] = await db
     .select()
     .from(menuItems)
-    .where(eq(menuItems.slug, itemSlug))
-    .all()
-    .find((i) => i.categoryId === category.id);
+    .where(and(eq(menuItems.slug, itemSlug), eq(menuItems.categoryId, category.id)))
+    .limit(1);
 
   if (!item) return { title: "Not Found" };
   return {
@@ -40,44 +39,43 @@ export default async function ItemDetailPage({ params, searchParams }: Props) {
   const editQty = sp.qty ? Number(sp.qty) : null;
   const editMods = sp.mods ? sp.mods.split(",").map(Number).filter(Boolean) : null;
 
-  const category = db.select().from(categories).where(eq(categories.slug, categorySlug)).get();
+  const [category] = await db.select().from(categories).where(eq(categories.slug, categorySlug)).limit(1);
   if (!category) notFound();
 
-  const item = db
+  const [item] = await db
     .select()
     .from(menuItems)
-    .where(eq(menuItems.slug, itemSlug))
-    .all()
-    .find((i) => i.categoryId === category.id);
+    .where(and(eq(menuItems.slug, itemSlug), eq(menuItems.categoryId, category.id)))
+    .limit(1);
 
   if (!item) notFound();
 
-  // Get modifier groups with their modifiers
-  const groups = db
-    .select()
-    .from(modifierGroups)
-    .where(eq(modifierGroups.menuItemId, item.id))
-    .all();
-
-  const groupsWithModifiers = groups.map((group) => {
-    const groupModifiers = db
+  const [groups, relatedItems] = await Promise.all([
+    // Modifier groups, then their options (below)
+    db.select().from(modifierGroups).where(eq(modifierGroups.menuItemId, item.id)).orderBy(modifierGroups.id),
+    // Related items from same category
+    db
       .select()
-      .from(modifiers)
-      .where(eq(modifiers.modifierGroupId, group.id))
-      .all();
-    return { ...group, modifiers: groupModifiers };
-  });
+      .from(menuItems)
+      .where(and(eq(menuItems.categoryId, category.id), ne(menuItems.id, item.id)))
+      .orderBy(menuItems.id)
+      .limit(3),
+  ]);
+
+  const options = groups.length === 0
+    ? []
+    : await db
+        .select()
+        .from(modifiers)
+        .where(inArray(modifiers.modifierGroupId, groups.map((group) => group.id)))
+        .orderBy(modifiers.id);
+
+  const groupsWithModifiers = groups.map((group) => ({
+    ...group,
+    modifiers: options.filter((option) => option.modifierGroupId === group.id),
+  }));
 
   const hasModifiers = groupsWithModifiers.length > 0;
-
-  // Get related items from same category
-  const relatedItems = db
-    .select()
-    .from(menuItems)
-    .where(eq(menuItems.categoryId, category.id))
-    .all()
-    .filter((i) => i.id !== item.id)
-    .slice(0, 3);
 
   return (
     <>

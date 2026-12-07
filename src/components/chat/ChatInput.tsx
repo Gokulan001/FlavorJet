@@ -82,6 +82,7 @@ export default function ChatInput({
           type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          maxLength={2000} // the server rejects longer messages (maxUserTextChars in request-schema.ts)
           placeholder={isListening ? "Listening..." : "Ask about our menu..."}
           disabled={disabled || isListening}
           onKeyDown={(e) => {

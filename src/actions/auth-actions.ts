@@ -15,6 +15,12 @@ export type AuthFormState = {
   errors?: Record<string, string>;
 };
 
+// Drizzle wraps the driver error, so the Postgres code can be on the error or on its cause
+function isUniqueViolation(error: unknown): boolean {
+  const e = error as { code?: string; cause?: { code?: string } };
+  return e.code === "23505" || e.cause?.code === "23505";
+}
+
 export async function signup(prevState: AuthFormState, formData: FormData): Promise<AuthFormState & { redirectTo?: string }> {
   // Rate limit: 3 signups per minute per IP
   const headersList = await headers();
@@ -48,17 +54,16 @@ export async function signup(prevState: AuthFormState, formData: FormData): Prom
   const hashedPassword = hashPassword(password);
 
   try {
-    const result = db.insert(users).values({
+    const [result] = await db.insert(users).values({
       username,
       email,
       password: hashedPassword,
       profilePicture: imageUrl,
-    }).returning({ id: users.id }).get();
+    }).returning({ id: users.id });
 
     await createAuthSession(result.id);
   } catch (error: unknown) {
-    const sqlError = error as { code?: string };
-    if (sqlError.code === "SQLITE_CONSTRAINT_UNIQUE") {
+    if (isUniqueViolation(error)) {
       return { errors: { email: "Email or username already in use" } };
     }
     return { errors: { email: "Something went wrong. Please try again." } };
@@ -80,7 +85,7 @@ export async function login(prevState: AuthFormState, formData: FormData): Promi
   const username = formData.get("username") as string;
   const password = formData.get("password") as string;
 
-  const existingUser = db.select().from(users).where(eq(users.username, username)).get();
+  const [existingUser] = await db.select().from(users).where(eq(users.username, username)).limit(1);
 
   if (!existingUser) {
     return { errors: { credentials: "Invalid username or password" } };
@@ -105,7 +110,7 @@ export async function getUserProfile() {
   const { user } = await verifyAuthAndRefresh();
   if (!user) return null;
 
-  const userData = db.select().from(users).where(eq(users.id, Number(user.id))).get();
+  const [userData] = await db.select().from(users).where(eq(users.id, Number(user.id))).limit(1);
   if (!userData) return null;
 
   return {
@@ -117,6 +122,6 @@ export async function getUserProfile() {
     apartment: userData.apartment,
     city: userData.city,
     zipCode: userData.zipCode,
-    createdAt: userData.createdAt,
+    createdAt: userData.createdAt.toISOString(),
   };
 }

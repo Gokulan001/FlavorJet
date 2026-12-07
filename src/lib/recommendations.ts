@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { menuItems, categories, modifierGroups } from "@/db/schema";
+import { menuItems, categories, modifierGroups } from "@/db/menu-schema";
 import { eq, and, inArray, notInArray, desc } from "drizzle-orm";
 
 export interface RecommendedItem {
@@ -29,19 +29,18 @@ const CATEGORY_PAIRINGS: Record<string, string[]> = {
 
 const MAX_RECOMMENDATIONS = 6;
 
-export function getRecommendations(
+export async function getRecommendations(
   cartCategoryIds: number[],
   cartMenuItemIds: number[]
-): RecommendedItem[] {
+): Promise<RecommendedItem[]> {
   try {
     if (cartCategoryIds.length === 0) return [];
 
     // Get slugs for cart categories
-    const cartCategories = db
+    const cartCategories = await db
       .select({ slug: categories.slug })
       .from(categories)
-      .where(inArray(categories.id, cartCategoryIds))
-      .all();
+      .where(inArray(categories.id, cartCategoryIds));
 
     const cartCategorySlugs = cartCategories.map((c) => c.slug);
 
@@ -61,11 +60,10 @@ export function getRecommendations(
     if (complementarySlugs.size === 0) return [];
 
     // Get category IDs for complementary slugs
-    const compCategories = db
+    const compCategories = await db
       .select({ id: categories.id, slug: categories.slug, name: categories.name })
       .from(categories)
-      .where(inArray(categories.slug, [...complementarySlugs]))
-      .all();
+      .where(inArray(categories.slug, [...complementarySlugs]));
 
     const compCategoryIds = compCategories.map((c) => c.id);
     const categoryMap = new Map(compCategories.map((c) => [c.id, { slug: c.slug, name: c.name }]));
@@ -82,7 +80,7 @@ export function getRecommendations(
       baseConditions.push(notInArray(menuItems.id, cartMenuItemIds));
     }
 
-    const items = db
+    const items = await db
       .select({
         id: menuItems.id,
         name: menuItems.name,
@@ -94,20 +92,18 @@ export function getRecommendations(
       })
       .from(menuItems)
       .where(and(...baseConditions))
-      .orderBy(desc(menuItems.rating))
-      .limit(MAX_RECOMMENDATIONS)
-      .all();
+      .orderBy(desc(menuItems.rating), menuItems.id)
+      .limit(MAX_RECOMMENDATIONS);
 
     // Check which items have modifiers
     const itemIds = items.map((i) => i.id);
     const itemsWithModifiers = new Set<number>();
 
     if (itemIds.length > 0) {
-      const modGroups = db
+      const modGroups = await db
         .select({ menuItemId: modifierGroups.menuItemId })
         .from(modifierGroups)
-        .where(inArray(modifierGroups.menuItemId, itemIds))
-        .all();
+        .where(inArray(modifierGroups.menuItemId, itemIds));
 
       for (const mg of modGroups) {
         itemsWithModifiers.add(mg.menuItemId);

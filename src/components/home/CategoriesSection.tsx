@@ -2,18 +2,17 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { db } from "@/db";
-import { categories } from "@/db/schema";
+import { categories } from "@/db/menu-schema";
 import { asc } from "drizzle-orm";
 import StaggerChildren from "@/components/animations/StaggerChildren";
 import ShinyText from "@/components/reactbits/ShinyText";
 
-export default function CategoriesSection() {
-  const allCategories = db
+export default async function CategoriesSection() {
+  const allCategories = await db
     .select()
     .from(categories)
     .orderBy(asc(categories.displayOrder))
-    .limit(5)
-    .all();
+    .limit(5);
 
   return (
     <section className="py-20 lg:py-28" id="categories">

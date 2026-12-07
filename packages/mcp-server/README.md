@@ -11,7 +11,7 @@ read from cookies.
 
 **Tools**
 - `ping` — health check
-- `find_items_by_name`, `browse_category` — menu search (local SQLite)
+- `find_items_by_name`, `browse_category`: menu search (Supabase menu tables)
 - `get_modifiers` — item customization options; returns **`structuredContent`** (typed `{id,name,priceAdjustmentCents}`) so the model passes ids reliably to `add_to_cart`
 - `login`, `whoami`, `logout` — session auth (full lifecycle; `logout` clears the in-memory session **and** deletes the DB session row)
 - `add_to_cart` (accepts `modifierIds`), `view_cart`, `update_cart_quantity`, `remove_from_cart` — cart (requires login)
@@ -38,7 +38,9 @@ npx tsx packages/mcp-server/scripts/seed-demo-user.ts   # creates demo / demo123
 ```
 
 Secrets are read from the repo-root `.env.local` (loaded by `src/env.ts`).
-Menu/cart/order data is local SQLite (`data/flavorjet.db`).
+The server uses the same Supabase Postgres as the web app (`DATABASE_URL`): the menu comes from the
+`public` menu tables, and users, sessions, carts and orders from the `flavorjet` schema. Orders placed
+through MCP show up on the website and the other way round.
 
 ## Run / verify
 
