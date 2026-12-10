@@ -51,6 +51,7 @@ export default function Navbar({ user, cartCount }: NavbarProps) {
 
   // Close mobile menu on route change
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- close menu on route change
     setMobileOpen(false);
   }, [pathname]);
 

@@ -117,6 +117,7 @@ export default function HeroBanner() {
       goToSlide(next);
     }, SLIDE_DURATION);
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- restarts the progress bar per slide
     startProgress();
 
     return () => {

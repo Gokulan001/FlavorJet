@@ -47,6 +47,7 @@ export default function ModifierTray({ slug, onConfirm, onCancel }: ModifierTray
   // Fetch modifier data on mount
   useEffect(() => {
     let cancelled = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reset state before each fetch
     setLoading(true);
     setError(null);
 

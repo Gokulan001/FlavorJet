@@ -191,12 +191,12 @@ export default async function OrderDetailPage({ params }: Props) {
             {/* Actions */}
             <div className="flex flex-col gap-3">
               <ReorderButton orderId={order.id} />
-              <a
+              <Link
                 href="/orders"
                 className="flex items-center justify-center gap-2 py-3 border-2 border-gray-200 dark:border-slate-600 text-gray-600 dark:text-slate-300 rounded-xl font-semibold hover:border-[#fea116] hover:text-[#fea116] transition-colors no-underline"
               >
                 View All Orders
-              </a>
+              </Link>
             </div>
           </div>
         </div>
