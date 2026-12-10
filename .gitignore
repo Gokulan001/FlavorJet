@@ -75,3 +75,6 @@ tasks/
 # mcp-host local sandbox (filesystem server working dir, not source)
 packages/mcp-host/sandbox/
 /MCP_PREBUILT_README.md
+
+# personal planning notes (not part of the repo)
+/PLAN.md
