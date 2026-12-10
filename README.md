@@ -348,13 +348,11 @@ docs/images/                    Screenshots used in this README
 
 ---
 
-## Known limitations
+## Next steps
 
-- The input guard is a pattern list. It blocks 40 of 56 red-team prompts; paraphrases, other scripts and off-topic asks get through to the system prompt and the model (measured, see [AI_GUARDRAILS.md](AI_GUARDRAILS.md)).
-- Rate limits and the response cache are in memory, so they apply per server instance and reset on deploy.
-- The reply check runs after the text has streamed. It adds a correction but cannot take text back.
-- The Playwright suite runs locally. It is not in CI yet because it needs a running app and a real database.
-- A local run needs a Supabase project that already holds the menu. This repository has no menu seed script.
+- Run the Playwright suite in CI against a preview deployment.
+- Move the rate limits and response cache to a shared store before running more than one server instance.
+- Keep growing the red-team corpus and add a second, model-based pass for the paraphrase cases the pattern guard misses (see [AI_GUARDRAILS.md](AI_GUARDRAILS.md)).
 
 ---
 
