@@ -16,6 +16,7 @@ export default function AnimatedCounter({ target, duration = 1.5, suffix = "" }:
 
   useEffect(() => {
     if (isInView && !hasAnimated && ref.current) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot guard for the animation
       setHasAnimated(true);
       const controls = animate(0, target, {
         duration,

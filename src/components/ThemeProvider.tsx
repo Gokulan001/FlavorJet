@@ -23,6 +23,7 @@ export default function ThemeProvider({ children }: { children: React.ReactNode 
   useEffect(() => {
     // Read initial theme from document class (set by blocking script in head)
     const isDark = document.documentElement.classList.contains("dark");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- reads DOM state set before hydration
     setTheme(isDark ? "dark" : "light");
   }, []);
 

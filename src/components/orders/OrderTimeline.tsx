@@ -48,6 +48,7 @@ export default function OrderTimeline({ status, estimatedMinutes, createdAt }: O
   const isDbCompleted = status === "completed";
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- client-only values avoid hydration mismatch
     setMounted(true);
     setNow(Date.now());
   }, []);
