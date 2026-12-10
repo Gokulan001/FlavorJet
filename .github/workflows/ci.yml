@@ -43,6 +43,11 @@ jobs:
     name: Unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Placeholders: these clients are created at import time, but unit tests never connect to them.
+      DATABASE_URL: postgresql://ci:ci@localhost:6543/ci
+      SUPABASE_URL: http://localhost:54321
+      SUPABASE_SERVICE_ROLE_KEY: ci-placeholder
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
